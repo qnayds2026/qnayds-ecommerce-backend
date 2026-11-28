@@ -151,6 +151,31 @@ const updateResellerSettlementBody = z.object({
   failureReason: z.string().trim().max(500).optional(),
 });
 
+const listResellerBankAccountsQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  status: z.enum(["PENDING", "VERIFIED", "REJECTED"]).optional(),
+  resellerId: z.string().trim().min(1).optional(),
+});
+
+const resellerBankAccountIdParam = z.object({
+  id: z.string().trim().min(1, "Bank account ID is required"),
+});
+
+const verifyResellerBankAccountBody = z
+  .object({
+    status: z.enum(["VERIFIED", "REJECTED"]),
+    rejectionReason: z.string().trim().max(500).optional(),
+  })
+  .refine(
+    (data) =>
+      data.status !== "REJECTED" || Boolean(data.rejectionReason),
+    {
+      message: "Rejection reason is required",
+      path: ["rejectionReason"],
+    }
+  );
+
 module.exports = {
   dashboardQuery,
   listCustomersQuery,
@@ -165,4 +190,7 @@ module.exports = {
   listResellerSettlementsQuery,
   resellerSettlementIdParam,
   updateResellerSettlementBody,
+  listResellerBankAccountsQuery,
+  resellerBankAccountIdParam,
+  verifyResellerBankAccountBody,
 };

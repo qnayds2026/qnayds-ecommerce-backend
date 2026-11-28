@@ -122,4 +122,8 @@ router.post(
   controller.requestSettlement
 );
 
+const bankRoutes = require("./reseller.bank.routes");
+
+router.use(bankRoutes);
+
 module.exports = router;

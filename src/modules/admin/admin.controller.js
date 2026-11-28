@@ -148,6 +148,32 @@ async function updateResellerSettlement(req, res) {
   });
 }
 
+async function listResellerBankAccounts(req, res) {
+  const data = await adminService.listResellerBankAccounts(
+    req.validated.query
+  );
+
+  return res.status(200).json({
+    success: true,
+    message: "Reseller bank accounts fetched successfully",
+    data,
+  });
+}
+
+async function verifyResellerBankAccount(req, res) {
+  const data = await adminService.verifyResellerBankAccount(
+    req.user,
+    req.validated.params.id,
+    req.validated.body
+  );
+
+  return res.status(200).json({
+    success: true,
+    message: `Reseller bank account ${req.validated.body.status.toLowerCase()} successfully`,
+    data,
+  });
+}
+
 module.exports = {
   getDashboard: asyncHandler(getDashboard),
   listCustomers: asyncHandler(listCustomers),
@@ -161,4 +187,8 @@ module.exports = {
   updateShipmentStatus,
   listResellerSettlements: asyncHandler(listResellerSettlements),
   updateResellerSettlement: asyncHandler(updateResellerSettlement),
+
+  // Reseller bank account verification
+  listResellerBankAccounts: asyncHandler(listResellerBankAccounts),
+  verifyResellerBankAccount: asyncHandler(verifyResellerBankAccount),
 };
