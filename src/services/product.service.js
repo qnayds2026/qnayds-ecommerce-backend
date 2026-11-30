@@ -107,9 +107,10 @@ async function listMyProducts(user) {
     orderBy: { createdAt: "desc" },
     take: 100,
     include: {
-  images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
-  variants: { include: { inventory: true } },
-},
+      images:   { orderBy: { sortOrder: "asc" }, take: 1 },
+      category: { select: { id: true, name: true } },
+      variants: { select: { id: true, price: true, isActive: true }, take: 5 },
+    },
   });
 }
 
