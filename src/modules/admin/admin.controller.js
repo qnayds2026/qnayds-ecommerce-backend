@@ -1,6 +1,6 @@
-
 const asyncHandler = require("../../utils/asyncHandler");
 const adminService = require("./admin.service");
+const resellerEarningsService = require("../reseller/reseller.earnings.service");
 
 async function getDashboard(req, res) {
   const data = await adminService.getDashboardSummary(
@@ -122,6 +122,58 @@ async function updateShipmentStatus(req, res) {
   });
 }
 
+async function listResellerSettlements(req, res) {
+  const data = await resellerEarningsService.listAdminSettlements(
+    req.validated.query
+  );
+
+  return res.status(200).json({
+    success: true,
+    message: "Reseller settlements fetched successfully",
+    data,
+  });
+}
+
+async function updateResellerSettlement(req, res) {
+  const data = await resellerEarningsService.updateAdminSettlement(
+    req.user,
+    req.validated.params.id,
+    req.validated.body
+  );
+
+  return res.status(200).json({
+    success: true,
+    message: "Reseller settlement updated successfully",
+    data,
+  });
+}
+
+async function listResellerBankAccounts(req, res) {
+  const data = await adminService.listResellerBankAccounts(
+    req.validated.query
+  );
+
+  return res.status(200).json({
+    success: true,
+    message: "Reseller bank accounts fetched successfully",
+    data,
+  });
+}
+
+async function verifyResellerBankAccount(req, res) {
+  const data = await adminService.verifyResellerBankAccount(
+    req.user,
+    req.validated.params.id,
+    req.validated.body
+  );
+
+  return res.status(200).json({
+    success: true,
+    message: `Reseller bank account ${req.validated.body.status.toLowerCase()} successfully`,
+    data,
+  });
+}
+
 module.exports = {
   getDashboard: asyncHandler(getDashboard),
   listCustomers: asyncHandler(listCustomers),
@@ -133,4 +185,10 @@ module.exports = {
   getSalesReport: asyncHandler(getSalesReport),
   listShipments,
   updateShipmentStatus,
+  listResellerSettlements: asyncHandler(listResellerSettlements),
+  updateResellerSettlement: asyncHandler(updateResellerSettlement),
+
+  // Reseller bank account verification
+  listResellerBankAccounts: asyncHandler(listResellerBankAccounts),
+  verifyResellerBankAccount: asyncHandler(verifyResellerBankAccount),
 };

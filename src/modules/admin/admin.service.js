@@ -9,6 +9,18 @@ const {
   canTransitionOrderStatus,
 } = require("../orders/order-status");
 
+// Payment fields the admin needs (method, status, id for COD collect)
+const PAYMENTS_INCLUDE = {
+  select: {
+    id: true,
+    method: true,
+    status: true,
+    amount: true,
+    createdAt: true,
+  },
+  orderBy: { createdAt: "asc" },
+};
+
 async function getDashboardSummary(query = {}) {
   const { startDate, endDate } = query;
 
@@ -241,6 +253,7 @@ async function listAdminOrders(query) {
           },
         },
         orderItems: true,
+        payments: PAYMENTS_INCLUDE,
         orderStatusHistories: {
           orderBy: {
             createdAt: "asc",
@@ -306,6 +319,7 @@ async function getAdminOrderDetails(orderId) {
         },
       },
       orderItems: true,
+      payments: PAYMENTS_INCLUDE,
       orderStatusHistories: {
         orderBy: {
           createdAt: "asc",
@@ -631,7 +645,23 @@ async function listAdminShipments(query = {}) {
         },
         sellerOrder: {
           include: {
-            order: true,
+            order: {
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                  },
+                },
+              },
+            },
+            seller: {
+              select: {
+                id: true,
+                shopName: true,
+              },
+            },
             items: true,
           },
         },
@@ -874,6 +904,128 @@ async function updateAdminShipmentStatus(
 }
 
 
+async function listResellerBankAccounts(query = {}) {
+  const { page = 1, limit = 20, status, resellerId } = query;
+
+  const where = {
+    ...(status && { verificationStatus: status }),
+    ...(resellerId && { resellerId }),
+  };
+
+  const [bankAccounts, total] = await Promise.all([
+    prisma.resellerBankAccount.findMany({
+      where,
+      select: {
+        id: true,
+        resellerId: true,
+        accountHolderName: true,
+        accountLast4: true,
+        ifsc: true,
+        bankName: true,
+        verificationStatus: true,
+        verifiedAt: true,
+        verifiedById: true,
+        rejectionReason: true,
+        isPrimary: true,
+        createdAt: true,
+        updatedAt: true,
+        reseller: {
+          select: {
+            id: true,
+            displayName: true,
+            status: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+
+    prisma.resellerBankAccount.count({ where }),
+  ]);
+
+  return {
+    bankAccounts,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+}
+
+async function verifyResellerBankAccount(admin, id, data) {
+  const bankAccount = await prisma.resellerBankAccount.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      verificationStatus: true,
+    },
+  });
+
+  if (!bankAccount) {
+    throw ApiError.notFound("Reseller bank account not found");
+  }
+
+  if (bankAccount.verificationStatus !== "PENDING") {
+    throw ApiError.badRequest(
+      `Cannot verify bank account with status ${bankAccount.verificationStatus}`
+    );
+  }
+
+  const updated = await prisma.resellerBankAccount.updateMany({
+    where: {
+      id,
+      verificationStatus: "PENDING",
+    },
+    data: {
+      verificationStatus: data.status,
+      verifiedAt: data.status === "VERIFIED" ? new Date() : null,
+      verifiedById: data.status === "VERIFIED" ? admin.id : null,
+      rejectionReason:
+        data.status === "REJECTED"
+          ? data.rejectionReason?.trim() || null
+          : null,
+    },
+  });
+
+  if (updated.count !== 1) {
+    throw ApiError.conflict(
+      "Bank account status changed. Please refresh and try again."
+    );
+  }
+
+  return prisma.resellerBankAccount.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      resellerId: true,
+      accountHolderName: true,
+      accountLast4: true,
+      ifsc: true,
+      bankName: true,
+      verificationStatus: true,
+      verifiedAt: true,
+      verifiedById: true,
+      rejectionReason: true,
+      isPrimary: true,
+      updatedAt: true,
+    },
+  });
+}
+
+
 module.exports = {
   getDashboardSummary,
   listCustomers,
@@ -885,4 +1037,8 @@ module.exports = {
   getSalesReport,
   listAdminShipments,
   updateAdminShipmentStatus,
+
+  // Reseller bank account verification
+  listResellerBankAccounts,
+  verifyResellerBankAccount,
 };

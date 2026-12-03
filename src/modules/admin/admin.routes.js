@@ -23,7 +23,16 @@ const {
   listAdminShipmentsQuery,
   adminShipmentIdParam,
   adminUpdateShipmentStatusBody,
+  listResellerSettlementsQuery,
+  resellerSettlementIdParam,
+  updateResellerSettlementBody,
+
+  // Reseller bank account validation
+  listResellerBankAccountsQuery,
+  resellerBankAccountIdParam,
+  verifyResellerBankAccountBody,
 } = require("./admin.validation");
+
 // Admin dashboard
 router.get(
   "/dashboard",
@@ -148,11 +157,12 @@ router.get(
   "/orders/:id",
   authenticate,
   authorize("ADMIN"),
-validate({
-  params: require("zod").z.object({
-    id: require("zod").z.string().trim().min(1, "Order ID is required"),
+  validate({
+    params: require("zod").z.object({
+      id: require("zod").z.string().trim().min(1, "Order ID is required"),
+    }),
   }),
-}),  adminController.getOrderDetails
+  adminController.getOrderDetails
 );
 
 // Admin shipment management
@@ -175,12 +185,53 @@ router.patch(
   adminController.updateShipmentStatus
 );
 
+// Admin sales report
 router.get(
   "/reports/sales",
   authenticate,
   authorize("ADMIN"),
   validate({ query: salesReportQuery }),
   adminController.getSalesReport
+);
+
+// Admin reseller settlement management
+router.get(
+  "/reseller-settlements",
+  authenticate,
+  authorize("ADMIN"),
+  validate({ query: listResellerSettlementsQuery }),
+  adminController.listResellerSettlements
+);
+
+router.patch(
+  "/reseller-settlements/:id",
+  authenticate,
+  authorize("ADMIN"),
+  validate({
+    params: resellerSettlementIdParam,
+    body: updateResellerSettlementBody,
+  }),
+  adminController.updateResellerSettlement
+);
+
+// Admin reseller bank account management
+router.get(
+  "/reseller-bank-accounts",
+  authenticate,
+  authorize("ADMIN"),
+  validate({ query: listResellerBankAccountsQuery }),
+  adminController.listResellerBankAccounts
+);
+
+router.patch(
+  "/reseller-bank-accounts/:id/verify",
+  authenticate,
+  authorize("ADMIN"),
+  validate({
+    params: resellerBankAccountIdParam,
+    body: verifyResellerBankAccountBody,
+  }),
+  adminController.verifyResellerBankAccount
 );
 
 module.exports = router;
