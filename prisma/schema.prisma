@@ -317,6 +317,7 @@ model Order {
   reseller         ResellerProfile?      @relation(fields: [resellerId], references: [id], onDelete: Restrict)
   resellerShare    ResellerProductShare? @relation(fields: [resellerShareId], references: [id], onDelete: Restrict)
   resellerEarnings ResellerEarning[]
+  invoice          Invoice?
   returnRequests       ReturnRequest[]
   reviews              Review[]
 
@@ -937,4 +938,14 @@ model ResellerSettlement {
   @@index([resellerId, status])
   @@index([bankAccountId])
   @@map("reseller_settlements")
+}
+model Invoice {
+  id       String   @id @default(cuid())
+  seq      Int      @unique @default(autoincrement())
+  orderId  String   @unique
+  issuedAt DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@map("invoices")
 }
