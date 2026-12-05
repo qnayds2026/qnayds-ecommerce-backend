@@ -121,8 +121,62 @@ async function getCustomerInvoice(user, orderId) {
   };
 }
 
+async function getResellerInvoice(user, orderId) {
+  const order = await prisma.order.findFirst({
+    where: {
+      id: orderId,
+      resellerId: { not: null },
+      reseller: { userId: user.id },
+    },
+    include: {
+      orderItems: { include: { sellerOrder: { select: { status: true } } } },
+      resellerEarnings: { select: { orderItemId: true, amount: true, status: true } },
+    },
+  });
+
+  if (!order) throw ApiError.notFound("Order not found");
+
+  if (order.status !== "DELIVERED") {
+    throw ApiError.badRequest("Invoice is available after delivery");
+  }
+
+  const invoice = await getOrCreateInvoice(order.id);
+  const totals = calcTotals(order);
+
+  const earningByItem = new Map(
+    order.resellerEarnings.map((e) => [e.orderItemId, e])
+  );
+
+  const profit = order.resellerEarnings
+    .filter((e) => e.status !== "CANCELLED")
+    .reduce((sum, e) => sum.plus(D(e.amount)), D(0));
+
+  return {
+    invoiceNumber: formatInvoiceNumber(invoice, "-R"),
+    invoiceDate: invoice.issuedAt,
+    orderNumber: order.orderNumber,
+    currency: order.currency,
+    customer: { city: order.deliveryCity, state: order.deliveryState },
+    items: totals.items.map((item) => ({
+      name: item.productName,
+      variant: item.variantName,
+      sku: item.sku,
+      quantity: item.quantity,
+      basePrice: money(item.unitPrice),
+      marginPerUnit: money(item.resellerMargin),
+      earningStatus: earningByItem.get(item.id)?.status ?? null,
+    })),
+    baseTotal: money(totals.base),
+    totalMargin: money(totals.margin),
+    shipping: money(totals.shipping),
+    customerPaid: money(totals.grand),
+    resellerProfit: money(profit),
+  };
+}
+
 module.exports = {
   getCustomerInvoice,
+  getResellerInvoice,
   getOrCreateInvoice,
   calcTotals,
   formatInvoiceNumber,

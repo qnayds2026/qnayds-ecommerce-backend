@@ -88,6 +88,14 @@ router.get(
   invoiceController.getCustomerInvoice
 );
 
+router.get(
+  "/orders/:orderId/reseller-invoice",
+  authenticate,
+  authorize("CUSTOMER"),
+  validate({ params: validation.idParam }),
+  invoiceController.getResellerInvoice
+);
+
 router.post(
   "/orders/:orderId/cancel",
   authenticate,
