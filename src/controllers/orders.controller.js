@@ -129,6 +129,19 @@ const cancelCustomerOrder = asyncHandler(async (req, res) => {
   });
 });
 
+const getCustomerOrderInvoice = asyncHandler(async (req, res) => {
+  const data = await service.getCustomerOrderInvoice(
+    req.user,
+    req.validated.params.orderId
+  );
+
+  res.json({
+    success: true,
+    message: "Invoice fetched successfully",
+    data,
+  });
+});
+
 // Admin only: GET /api/v1/orders/admin/all
 const adminListOrders = asyncHandler(async (req, res) => {
   const data = await service.adminListOrders(req.validated.query);
@@ -149,6 +162,7 @@ module.exports = {
   listCustomerOrders,
   getCustomerOrder,
   getCustomerOrderTracking,
+  getCustomerOrderInvoice,
   cancelCustomerOrder,
   adminListOrders,
 };

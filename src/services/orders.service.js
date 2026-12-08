@@ -1178,6 +1178,168 @@ async function cancelCustomerOrder(user, orderId, body) {
   return cancelledOrder;
 }
 
+async function getCustomerOrderInvoice(user, orderId) {
+  const order = await prisma.order.findFirst({
+    where: {
+      id: orderId,
+      userId: user.id,
+    },
+    include: {
+      user: {
+        select: { name: true, email: true },
+      },
+      sellerOrders: {
+        include: {
+          seller: {
+            select: {
+              shopName: true,
+              gstNumber: true,
+              addressLine1: true,
+              addressLine2: true,
+              city: true,
+              state: true,
+              postalCode: true,
+              country: true,
+            },
+          },
+          items: true,
+          shipment: {
+            select: {
+              carrierName: true,
+              trackingNumber: true,
+              trackingUrl: true,
+              shippedAt: true,
+              estimatedDeliveryAt: true,
+              status: true,
+            },
+          },
+        },
+      },
+      orderItems: true,
+      payments: {
+        where: { status: "CAPTURED" },
+        orderBy: { capturedAt: "desc" },
+        take: 1,
+        select: {
+          id: true,
+          gatewayPaymentId: true,
+          amount: true,
+          currency: true,
+          status: true,
+          method: true,
+          capturedAt: true,
+        },
+      },
+    },
+  });
+
+  if (!order) {
+    throw ApiError.notFound("Order not found");
+  }
+
+  // Build a clean invoice payload
+  const subtotal = order.orderItems.reduce(
+    (sum, i) => sum + Number(i.subtotal),
+    0
+  );
+
+  const invoice = {
+    invoiceNumber: `INV-${order.orderNumber}`,
+    orderNumber: order.orderNumber,
+    orderId: order.id,
+    orderDate: order.createdAt,
+    status: order.status,
+    currency: order.currency,
+
+    // Customer / billing info
+    customer: {
+      name: order.user?.name || order.deliveryName,
+      email: order.user?.email || null,
+    },
+
+    // Delivery address (also acts as billing address)
+    deliveryAddress: {
+      name: order.deliveryName,
+      phone: order.deliveryPhone,
+      line1: order.deliveryAddressLine1,
+      line2: order.deliveryAddressLine2 || null,
+      city: order.deliveryCity,
+      state: order.deliveryState,
+      postalCode: order.deliveryPostalCode,
+      country: order.deliveryCountry,
+    },
+
+    // All line items
+    items: order.orderItems.map((i) => ({
+      id: i.id,
+      productName: i.productName,
+      variantName: i.variantName || null,
+      sku: i.sku,
+      unitPrice: Number(i.unitPrice),
+      quantity: i.quantity,
+      subtotal: Number(i.subtotal),
+    })),
+
+    // Sellers involved
+    sellers: order.sellerOrders.map((so) => ({
+      sellerOrderId: so.id,
+      status: so.status,
+      shopName: so.seller?.shopName || "Seller",
+      gstNumber: so.seller?.gstNumber || null,
+      address: so.seller?.city
+        ? [
+            so.seller.addressLine1,
+            so.seller.addressLine2,
+            so.seller.city,
+            so.seller.state,
+            so.seller.postalCode,
+            so.seller.country,
+          ]
+            .filter(Boolean)
+            .join(", ")
+        : null,
+      shipment: so.shipment
+        ? {
+            carrier: so.shipment.carrierName,
+            trackingNumber: so.shipment.trackingNumber,
+            trackingUrl: so.shipment.trackingUrl || null,
+            shippedAt: so.shipment.shippedAt || null,
+            estimatedDeliveryAt: so.shipment.estimatedDeliveryAt || null,
+            status: so.shipment.status,
+          }
+        : null,
+      items: so.items.map((i) => ({
+        productName: i.productName,
+        variantName: i.variantName || null,
+        sku: i.sku,
+        unitPrice: Number(i.unitPrice),
+        quantity: i.quantity,
+        subtotal: Number(i.subtotal),
+      })),
+    })),
+
+    // Pricing summary
+    summary: {
+      subtotal,
+      shippingCharge: Number(order.shippingCharge),
+      total: Number(order.totalAmount),
+    },
+
+    // Payment info
+    payment: order.payments[0]
+      ? {
+          id: order.payments[0].id,
+          gatewayPaymentId: order.payments[0].gatewayPaymentId || null,
+          method: order.payments[0].method,
+          status: order.payments[0].status,
+          capturedAt: order.payments[0].capturedAt || null,
+        }
+      : null,
+  };
+
+  return invoice;
+}
+
 module.exports = {
   createOrder,
   listSellerOrders,
@@ -1189,4 +1351,5 @@ module.exports = {
   getCustomerOrderTracking,
   cancelCustomerOrder,
   adminListOrders,
+  getCustomerOrderInvoice,
 };

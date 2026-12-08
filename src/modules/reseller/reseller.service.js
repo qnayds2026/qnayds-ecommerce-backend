@@ -46,10 +46,20 @@ async function getApprovedReseller(user) {
     select: { id: true, status: true },
   });
   if (!profile) {
-    throw ApiError.notFound("Reseller profile not found");
+    throw ApiError.forbidden(
+      "You do not have a reseller profile. Apply to become a reseller first."
+    );
+  }
+  if (profile.status === "PENDING") {
+    throw ApiError.forbidden(
+      "Your reseller application is pending approval. You cannot place reselling orders yet."
+    );
+  }
+  if (profile.status === "SUSPENDED") {
+    throw ApiError.forbidden("Your reseller account has been suspended.");
   }
   if (profile.status !== "APPROVED") {
-    throw ApiError.forbidden("Your reseller account is not approved");
+    throw ApiError.forbidden("Your reseller account is not approved.");
   }
   return profile;
 }
