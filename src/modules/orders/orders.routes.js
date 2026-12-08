@@ -77,7 +77,7 @@ router.get(
   authenticate,
   authorize("CUSTOMER"),
   validate({ params: validation.idParam }),
-  controller.getCustomerOrderInvoice
+  invoiceController.getCustomerInvoice
 );
 
 router.get(
@@ -86,14 +86,6 @@ router.get(
   authorize("CUSTOMER"),
   validate({ params: validation.idParam }),
   controller.getCustomerOrderTracking
-);
-
-router.get(
-  "/orders/:orderId/invoice",
-  authenticate,
-  authorize("CUSTOMER"),
-  validate({ params: validation.idParam }),
-  invoiceController.getCustomerInvoice
 );
 
 router.get(
