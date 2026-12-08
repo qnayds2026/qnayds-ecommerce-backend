@@ -1,11 +1,11 @@
-﻿
-const crypto = require("crypto");
+﻿const crypto = require("crypto");
 const { Prisma } = require("@prisma/client");
 const { prisma } = require("../config/db");
 const ApiError = require("../utils/ApiError");
 const { getSellerByUser } = require("./ownership.service");
 const { canTransitionOrderStatus } = require("../modules/orders/order-status");
 const { validateCartForCheckout } = require("./cart.service");
+const { priceReselling } = require("../modules/checkout/checkout.pricing");
 const {
   createManyNotifications,
 } = require("../modules/notifications/notifications.service");
@@ -702,6 +702,7 @@ async function createOrder(user, body = {}, idempotencyKey) {
 
         const sellerGroups = new Map();
         let grandTotal = new Prisma.Decimal(0);
+        const flatItems = [];
 
         for (const cartItem of cart.items) {
           const variant = cartItem.variant;
@@ -745,7 +746,7 @@ async function createOrder(user, body = {}, idempotencyKey) {
           const group = sellerGroups.get(sellerId);
           group.totalAmount = group.totalAmount.plus(subtotal);
 
-          group.items.push({
+                   const lineItem = {
             variantId: variant.id,
             productName: product.name,
             variantName: variant.name,
@@ -754,17 +755,57 @@ async function createOrder(user, body = {}, idempotencyKey) {
             unitPrice,
             quantity,
             subtotal,
-          });
+          };
+          group.items.push(lineItem);
+          flatItems.push(lineItem);
         }
 
+                let orderTotal = grandTotal;
+        let resellingData = {};
+        let resellerId = null;
+
+        if (body.isReselling) {
+          let reseller = await tx.resellerProfile.findUnique({
+            where: { userId: user.id },
+            select: { id: true, status: true },
+          });
+          if (!reseller) {
+            // Decision: separate registration illa, athukondu automatic aayi undaakkunnu.
+            reseller = await tx.resellerProfile.create({
+              data: {
+                userId: user.id,
+                displayName: user.name || user.email?.split("@")[0] || "Reseller",
+                status: "APPROVED",
+              },
+              select: { id: true, status: true },
+            });
+          }
+          if (reseller.status !== "APPROVED") {
+            throw ApiError.forbidden("Your reseller account cannot place reselling orders");
+          }
+
+          const priced = priceReselling(flatItems, body.resellerMargin);
+          flatItems.forEach((item) => {
+            item.resellerMargin = priced.margin; // per unit
+          });
+
+          resellerId = reseller.id;
+          orderTotal = priced.customerTotal;
+          resellingData = {
+            resellerId: reseller.id,
+            shippingCharge: priced.shippingCharge,
+            resellerMarginTotal: priced.marginTotal,
+          };
+        }        
         const order = await tx.order.create({
           data: {
             orderNumber: generateOrderNumber(),
             userId: user.id,
             idempotencyKey: normalizedIdempotencyKey,
             status: "PENDING_PAYMENT",
-            totalAmount: grandTotal,
+            totalAmount: orderTotal,
             currency: "INR",
+            ...resellingData,
 
             deliveryName: address.recipientName,
             deliveryPhone: address.phone,
@@ -788,13 +829,38 @@ async function createOrder(user, body = {}, idempotencyKey) {
           });
 
           for (const item of group.items) {
-            await tx.orderItem.create({
+            const orderItem = await tx.orderItem.create({
               data: {
                 orderId: order.id,
                 sellerOrderId: sellerOrder.id,
                 ...item,
               },
             });
+
+            // Reseller earning + ledger event (same transaction as the order).
+            if (resellerId) {
+              const earningAmount = item.resellerMargin.mul(item.quantity);
+              if (earningAmount.gt(0)) {
+                await tx.resellerEarning.create({
+                  data: {
+                    resellerId,
+                    orderId: order.id,
+                    orderItemId: orderItem.id,
+                    quantity: item.quantity,
+                    amount: earningAmount,
+                    status: "PENDING",
+                    events: {
+                      create: {
+                        type: "ACCRUED",
+                        amountDelta: earningAmount,
+                        reason: "Reseller order placed",
+                        actorId: user.id,
+                      },
+                    },
+                  },
+                });
+              }
+            }
           }
 
           await tx.orderStatusHistory.create({

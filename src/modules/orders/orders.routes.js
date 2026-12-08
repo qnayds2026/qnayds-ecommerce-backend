@@ -7,6 +7,8 @@ const validate = require("../../middilewares/validateRequest");
 const controller = require("../../controllers/orders.controller");
 const validation = require("./order-validation");
 
+const invoiceController = require("../invoices/invoices.controller");
+
 router.get(
   "/seller/orders",
   authenticate,
@@ -76,6 +78,22 @@ router.get(
   authorize("CUSTOMER"),
   validate({ params: validation.idParam }),
   controller.getCustomerOrderTracking
+);
+
+router.get(
+  "/orders/:orderId/invoice",
+  authenticate,
+  authorize("CUSTOMER"),
+  validate({ params: validation.idParam }),
+  invoiceController.getCustomerInvoice
+);
+
+router.get(
+  "/orders/:orderId/reseller-invoice",
+  authenticate,
+  authorize("CUSTOMER"),
+  validate({ params: validation.idParam }),
+  invoiceController.getResellerInvoice
 );
 
 router.post(

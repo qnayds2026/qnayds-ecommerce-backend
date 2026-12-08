@@ -17,4 +17,12 @@ router.post(
   controller.checkout
 );
 
+router.post(
+  "/quote",
+  authenticate,
+  authorize("CUSTOMER"),
+  validate({ body: validation.quoteBody }),
+  controller.quote
+);
+
 module.exports = router;
