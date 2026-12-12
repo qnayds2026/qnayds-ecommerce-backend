@@ -221,32 +221,45 @@ async function createResellerOrder(user, body, idempotencyKey) {
           },
         });
 
-        for (const [sellerId, group] of sellerGroups) {
-          const sellerOrder = await tx.sellerOrder.create({
-            data: {
-              orderId: order.id,
-              sellerId,
-              status: "PENDING_PAYMENT",
-              totalAmount: group.totalAmount,
-            },
-          });
+        // Create seller orders in parallel
+        const sellerGroupEntries = [...sellerGroups.entries()];
+        const soResults = await Promise.all(
+          sellerGroupEntries.map(([sellerId, group]) =>
+            tx.sellerOrder.create({
+              data: { orderId: order.id, sellerId, status: "PENDING_PAYMENT", totalAmount: group.totalAmount },
+            }).then((so) => ({ sellerOrder: so, group }))
+          )
+        );
 
+        // Create order items in parallel across all seller groups
+        const allItemPromises = [];
+        const soHistoryData = [];
+
+        for (const { sellerOrder, group } of soResults) {
           for (const item of group.items) {
-            const orderItem = await tx.orderItem.create({
-              data: {
-                orderId: order.id,
-                sellerOrderId: sellerOrder.id,
-                ...item,
-              },
-            });
-
-            // Create reseller earning and immutable ledger event.
-            // Both are inside the same transaction as the order.
-            const earningAmount = item.resellerMargin.mul(
-              item.quantity
+            allItemPromises.push(
+              tx.orderItem.create({
+                data: { orderId: order.id, sellerOrderId: sellerOrder.id, ...item },
+              }).then((orderItem) => ({ orderItem, item }))
             );
+          }
+          soHistoryData.push({
+            orderId: order.id,
+            sellerOrderId: sellerOrder.id,
+            oldStatus: null,
+            newStatus: "PENDING_PAYMENT",
+            changedBy: user.id,
+            note: "Order created",
+          });
+        }
 
-            await tx.resellerEarning.create({
+        const itemResults = await Promise.all(allItemPromises);
+
+        // Create reseller earnings in parallel
+        await Promise.all(
+          itemResults.map(({ orderItem, item }) => {
+            const earningAmount = item.resellerMargin.mul(item.quantity);
+            return tx.resellerEarning.create({
               data: {
                 resellerId: reseller.id,
                 orderId: order.id,
@@ -254,7 +267,6 @@ async function createResellerOrder(user, body, idempotencyKey) {
                 quantity: item.quantity,
                 amount: earningAmount,
                 status: "PENDING",
-
                 events: {
                   create: {
                     type: "ACCRUED",
@@ -265,46 +277,36 @@ async function createResellerOrder(user, body, idempotencyKey) {
                 },
               },
             });
-          }
+          })
+        );
 
-          await tx.orderStatusHistory.create({
-            data: {
-              orderId: order.id,
-              sellerOrderId: sellerOrder.id,
-              oldStatus: null,
-              newStatus: "PENDING_PAYMENT",
-              changedBy: user.id,
-              note: "Order created",
-            },
-          });
-        }
-
-        await tx.orderStatusHistory.create({
-          data: {
-            orderId: order.id,
-            oldStatus: null,
-            newStatus: "PENDING_PAYMENT",
-            changedBy: user.id,
-            note: "Order created by reseller",
-          },
+        // Batch status history
+        soHistoryData.push({
+          orderId: order.id,
+          oldStatus: null,
+          newStatus: "PENDING_PAYMENT",
+          changedBy: user.id,
+          note: "Order created by reseller",
         });
+        await tx.orderStatusHistory.createMany({ data: soHistoryData });
 
-        // Atomically reserve inventory.
-        for (const reservation of reservations) {
-          const reserved = await tx.$executeRaw`
-            UPDATE "inventory"
-            SET "quantityReserved" = "quantityReserved" + ${reservation.quantity},
-                "updatedAt" = NOW()
-            WHERE "variantId" = ${reservation.variantId}
-              AND ("quantityAvailable" - "quantityReserved") >= ${reservation.quantity}
-          `;
-
-          if (reserved !== 1) {
-            throw ApiError.conflict(
-              `Stock changed while placing order for ${reservation.name}`
-            );
-          }
-        }
+        // Reserve inventory in parallel
+        await Promise.all(
+          reservations.map(async (reservation) => {
+            const reserved = await tx.$executeRaw`
+              UPDATE "inventory"
+              SET "quantityReserved" = "quantityReserved" + ${reservation.quantity},
+                  "updatedAt" = NOW()
+              WHERE "variantId" = ${reservation.variantId}
+                AND ("quantityAvailable" - "quantityReserved") >= ${reservation.quantity}
+            `;
+            if (reserved !== 1) {
+              throw ApiError.conflict(
+                `Stock changed while placing order for ${reservation.name}`
+              );
+            }
+          })
+        );
 
         return tx.order.findUnique({
           where: {

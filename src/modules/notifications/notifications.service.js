@@ -51,10 +51,34 @@ const createManyNotifications = async (notifications = [], tx = null) => {
     return [];
   }
 
+  const valid = notifications
+    .filter((n) => n && n.userId && n.type && n.title && n.message && n.dedupeKey)
+    .map((n) => ({
+      userId: n.userId,
+      type: n.type,
+      title: n.title,
+      message: n.message,
+      link: n.link ?? null,
+      dedupeKey: n.dedupeKey,
+    }));
+
+  if (valid.length === 0) return [];
+
+  const db = tx || prisma;
+
+  // Batch insert in one query when supported, skipping duplicates by dedupeKey.
+  if (typeof db.notification.createMany === "function") {
+    try {
+      await db.notification.createMany({ data: valid, skipDuplicates: true });
+      return valid;
+    } catch (error) {
+      console.error("Batch notification creation failed:", error.message);
+      return [];
+    }
+  }
+
   const results = await Promise.all(
-    notifications.map((notification) =>
-      createNotification({ ...notification, tx })
-    )
+    valid.map((notification) => createNotification({ ...notification, tx }))
   );
 
   return results.filter(Boolean);

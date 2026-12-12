@@ -71,21 +71,24 @@ async function startPaymentForOrder(order) {
     throw ApiError.conflict("Order is not awaiting payment");
   }
 
-  const open = await prisma.payment.findFirst({
-    where: { orderId: order.id, status: { in: OPEN_STATUSES } },
-    orderBy: { createdAt: "desc" },
-  });
-  if (open) {
-    // A pending COD row is "open" too. It must never be handed out as an online attempt.
-    if (open.method === "COD") {
-      throw ApiError.conflict("This order is Cash on Delivery");
+  // Freshly created orders from checkout have no prior payment attempts.
+  if (!order._isNew) {
+    const open = await prisma.payment.findFirst({
+      where: { orderId: order.id, status: { in: OPEN_STATUSES } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (open) {
+      // A pending COD row is "open" too. It must never be handed out as an online attempt.
+      if (open.method === "COD") {
+        throw ApiError.conflict("This order is Cash on Delivery");
+      }
+      return open;
     }
-    return open;
-  }
 
-  const attempts = await prisma.payment.count({ where: { orderId: order.id } });
-  if (attempts >= MAX_ATTEMPTS) {
-    throw ApiError.conflict("Maximum payment attempts reached for this order");
+    const attempts = await prisma.payment.count({ where: { orderId: order.id } });
+    if (attempts >= MAX_ATTEMPTS) {
+      throw ApiError.conflict("Maximum payment attempts reached for this order");
+    }
   }
 
   return createAttempt(order);
@@ -97,18 +100,16 @@ async function startCodPaymentForOrder(order) {
     throw ApiError.conflict("Order is not awaiting payment");
   }
 
-  const existing = await prisma.payment.findFirst({
-    where: { orderId: order.id, method: "COD" },
-  });
-  if (existing) return existing;
-
-  // An order is paid online or by COD, never both (e.g. same Idempotency-Key sent with another method).
-  const online = await prisma.payment.findFirst({
-    where: { orderId: order.id, method: "ONLINE" },
-    select: { id: true },
-  });
-  if (online) {
-    throw ApiError.conflict("This order already has an online payment");
+  if (!order._isNew) {
+    const existing = await prisma.payment.findFirst({
+      where: { orderId: order.id, method: { in: ["COD", "ONLINE"] } },
+    });
+    if (existing) {
+      if (existing.method === "ONLINE") {
+        throw ApiError.conflict("This order already has an online payment");
+      }
+      return existing;
+    }
   }
 
   return prisma.payment.create({

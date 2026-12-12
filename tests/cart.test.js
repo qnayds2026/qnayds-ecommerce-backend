@@ -1,12 +1,9 @@
 jest.mock("../src/config/db", () => {
   const m = {
     user: { findUnique: jest.fn() },
-    productVariant: { findUnique: jest.fn() },
-    cart: { upsert: jest.fn(), findUnique: jest.fn() },
+    $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
     cartItem: {
-      findUnique: jest.fn(),
-      findFirst: jest.fn(),
-      create: jest.fn(),
       update: jest.fn(),
       deleteMany: jest.fn(),
     },
@@ -25,25 +22,45 @@ const VARIANT_ID = cid("variant1");
 const ITEM_ID = cid("item1");
 const CART_ID = cid("cart1");
 
-const variantFixture = (over = {}) => ({
-  id: VARIANT_ID,
-  isActive: true,
-  price: "500.00",
+const cartRowFixture = (over = {}) => ({
+  cartId: CART_ID,
+  itemId: ITEM_ID,
+  quantity: 2,
+  variantId: VARIANT_ID,
   sku: "KRT-M",
-  name: "M",
-  inventory: { quantityAvailable: 10, quantityReserved: 4 }, // sellable = 6
-  product: { id: cid("product1"), name: "Kurta", status: "ACTIVE", images: [] },
+  variantName: "M",
+  price: "500.00",
+  variantIsActive: true,
+  quantityAvailable: 10,
+  quantityReserved: 4, // sellable = 6
+  productId: cid("product1"),
+  productName: "Kurta",
+  productStatus: "ACTIVE",
+  sellerId: cid("seller1"),
+  imageUrl: null,
   ...over,
 });
+
+const variantLookupRow = (over = {}) => ({
+  variantId: VARIANT_ID,
+  variantIsActive: true,
+  productId: cid("product1"),
+  productStatus: "ACTIVE",
+  quantityAvailable: 10,
+  quantityReserved: 4,
+  existingQuantity: null,
+  ...over,
+});
+
+const emptyCartRows = () => [{ cartId: CART_ID, itemId: null }];
 
 const auth = () => ({ Authorization: bearerFor(USER_A) });
 
 beforeEach(() => {
   jest.resetAllMocks();
   mockAuthenticatedUsers(prisma);
-  prisma.cart.upsert.mockResolvedValue({ id: CART_ID, userId: USER_A });
-  prisma.cart.findUnique.mockResolvedValue({ id: CART_ID, items: [] });
-  prisma.cartItem.findUnique.mockResolvedValue(null);
+  prisma.$queryRaw.mockResolvedValue(emptyCartRows());
+  prisma.$executeRaw.mockResolvedValue(1);
 });
 
 describe("authentication", () => {
@@ -61,10 +78,7 @@ describe("authentication", () => {
 
 describe("GET /cart", () => {
   it("computes totals from database prices", async () => {
-    prisma.cart.findUnique.mockResolvedValue({
-      id: CART_ID,
-      items: [{ id: ITEM_ID, quantity: 2, variant: variantFixture() }],
-    });
+    prisma.$queryRaw.mockResolvedValue([cartRowFixture({ quantity: 2 })]);
     const res = await request(app).get(CART).set(auth());
     expect(res.status).toBe(200);
     expect(res.body.data.subtotal).toBe(1000);
@@ -72,16 +86,9 @@ describe("GET /cart", () => {
   });
 
   it("flags stale items (inactive product) and excludes them from the subtotal", async () => {
-    prisma.cart.findUnique.mockResolvedValue({
-      id: CART_ID,
-      items: [
-        {
-          id: ITEM_ID,
-          quantity: 1,
-          variant: variantFixture({ product: { id: cid("p2"), name: "Old", status: "ARCHIVED", images: [] } }),
-        },
-      ],
-    });
+    prisma.$queryRaw.mockResolvedValue([
+      cartRowFixture({ quantity: 1, productId: cid("p2"), productName: "Old", productStatus: "ARCHIVED" }),
+    ]);
     const res = await request(app).get(CART).set(auth());
     expect(res.body.data.hasIssues).toBe(true);
     expect(res.body.data.items[0].issues).toContain("UNAVAILABLE");
@@ -90,7 +97,9 @@ describe("GET /cart", () => {
 
   it("creates/looks up the cart for the authenticated user only", async () => {
     await request(app).get(CART).set(auth());
-    expect(prisma.cart.upsert.mock.calls[0][0].where).toEqual({ userId: USER_A });
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    const values = prisma.$queryRaw.mock.calls[0].slice(1);
+    expect(values).toContain(USER_A);
   });
 });
 
@@ -100,7 +109,7 @@ describe("POST /cart/items", () => {
   it.each([0, -1, 1.5, "2"])("rejects quantity %p with 400", async (quantity) => {
     const res = await add({ variantId: VARIANT_ID, quantity });
     expect(res.status).toBe(400);
-    expect(prisma.productVariant.findUnique).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 
   it("rejects an invalid variantId", async () => {
@@ -115,64 +124,59 @@ describe("POST /cart/items", () => {
   });
 
   it("404 when the variant does not exist", async () => {
-    prisma.productVariant.findUnique.mockResolvedValue(null);
+    prisma.$queryRaw.mockResolvedValueOnce([]);
     const res = await add({ variantId: VARIANT_ID, quantity: 1 });
     expect(res.status).toBe(404);
     expect(res.body.errors.code).toBe("PRODUCT_NOT_FOUND");
   });
 
   it("409 for an inactive variant", async () => {
-    prisma.productVariant.findUnique.mockResolvedValue(variantFixture({ isActive: false }));
+    prisma.$queryRaw.mockResolvedValueOnce([variantLookupRow({ variantIsActive: false })]);
     const res = await add({ variantId: VARIANT_ID, quantity: 1 });
     expect(res.status).toBe(409);
     expect(res.body.errors.code).toBe("VARIANT_INACTIVE");
   });
 
   it("409 for a non-ACTIVE product", async () => {
-    prisma.productVariant.findUnique.mockResolvedValue(
-      variantFixture({ product: { id: cid("p3"), name: "Draft", status: "DRAFT", images: [] } })
-    );
+    prisma.$queryRaw.mockResolvedValueOnce([variantLookupRow({ productStatus: "DRAFT" })]);
     const res = await add({ variantId: VARIANT_ID, quantity: 1 });
     expect(res.status).toBe(409);
     expect(res.body.errors.code).toBe("PRODUCT_INACTIVE");
   });
 
   it("409 when quantity exceeds stock minus reserved", async () => {
-    prisma.productVariant.findUnique.mockResolvedValue(variantFixture()); // sellable = 6
+    prisma.$queryRaw.mockResolvedValueOnce([variantLookupRow()]); // sellable = 6
     const res = await add({ variantId: VARIANT_ID, quantity: 7 });
     expect(res.status).toBe(409);
     expect(res.body.errors.code).toBe("INSUFFICIENT_STOCK");
-    expect(prisma.cartItem.create).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
   it("counts what is already in the cart against stock", async () => {
-    prisma.productVariant.findUnique.mockResolvedValue(variantFixture());
-    prisma.cartItem.findUnique.mockResolvedValue({ id: ITEM_ID, quantity: 5 });
+    prisma.$queryRaw.mockResolvedValueOnce([variantLookupRow({ existingQuantity: 5 })]);
     const res = await add({ variantId: VARIANT_ID, quantity: 2 }); // 5 + 2 > 6
     expect(res.status).toBe(409);
-    expect(prisma.cartItem.update).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 
   it("adds a new item (201) for the authenticated user's cart", async () => {
-    prisma.productVariant.findUnique.mockResolvedValue(variantFixture());
-    prisma.cart.findUnique.mockResolvedValue({
-      id: CART_ID,
-      items: [{ id: ITEM_ID, quantity: 2, variant: variantFixture() }],
-    });
+    prisma.$queryRaw
+      .mockResolvedValueOnce([variantLookupRow()])
+      .mockResolvedValueOnce([cartRowFixture({ quantity: 2 })]);
     const res = await add({ variantId: VARIANT_ID, quantity: 2 });
     expect(res.status).toBe(201);
-    expect(prisma.cartItem.create).toHaveBeenCalledWith({
-      data: { cartId: CART_ID, variantId: VARIANT_ID, quantity: 2 },
-    });
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
     expect(res.body.data.subtotal).toBe(1000);
   });
 
   it("increments quantity when the variant is already in the cart", async () => {
-    prisma.productVariant.findUnique.mockResolvedValue(variantFixture());
-    prisma.cartItem.findUnique.mockResolvedValue({ id: ITEM_ID, quantity: 1 });
+    prisma.$queryRaw
+      .mockResolvedValueOnce([variantLookupRow({ existingQuantity: 1 })])
+      .mockResolvedValueOnce([cartRowFixture({ quantity: 3 })]);
     const res = await add({ variantId: VARIANT_ID, quantity: 2 });
     expect(res.status).toBe(201);
-    expect(prisma.cartItem.update).toHaveBeenCalledWith({ where: { id: ITEM_ID }, data: { quantity: 3 } });
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(res.body.data.items[0].quantity).toBe(3);
   });
 });
 
@@ -180,10 +184,11 @@ describe("PATCH /cart/items/:itemId", () => {
   const patch = (id, body) => request(app).patch(`${CART}/items/${id}`).set(auth()).send(body);
 
   it("404 for an item that is not in the caller's cart (ownership is in the query)", async () => {
-    prisma.cartItem.findFirst.mockResolvedValue(null);
+    prisma.$queryRaw.mockResolvedValueOnce([]);
     const res = await patch(ITEM_ID, { quantity: 1 });
     expect(res.status).toBe(404);
-    expect(prisma.cartItem.findFirst.mock.calls[0][0].where).toEqual({ id: ITEM_ID, cart: { userId: USER_A } });
+    const values = prisma.$queryRaw.mock.calls[0].slice(1);
+    expect(values).toEqual([ITEM_ID, USER_A]);
     expect(prisma.cartItem.update).not.toHaveBeenCalled();
   });
 
@@ -196,14 +201,16 @@ describe("PATCH /cart/items/:itemId", () => {
   });
 
   it("409 when the new quantity exceeds available stock", async () => {
-    prisma.cartItem.findFirst.mockResolvedValue({ id: ITEM_ID, quantity: 1, variant: variantFixture() });
+    prisma.$queryRaw.mockResolvedValueOnce([variantLookupRow({ itemId: ITEM_ID })]);
     const res = await patch(ITEM_ID, { quantity: 7 });
     expect(res.status).toBe(409);
     expect(res.body.errors.code).toBe("INSUFFICIENT_STOCK");
   });
 
   it("updates the quantity", async () => {
-    prisma.cartItem.findFirst.mockResolvedValue({ id: ITEM_ID, quantity: 1, variant: variantFixture() });
+    prisma.$queryRaw
+      .mockResolvedValueOnce([variantLookupRow({ itemId: ITEM_ID })])
+      .mockResolvedValueOnce([cartRowFixture({ quantity: 3 })]);
     const res = await patch(ITEM_ID, { quantity: 3 });
     expect(res.status).toBe(200);
     expect(prisma.cartItem.update).toHaveBeenCalledWith({ where: { id: ITEM_ID }, data: { quantity: 3 } });

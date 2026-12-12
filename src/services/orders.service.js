@@ -1,10 +1,9 @@
-﻿const crypto = require("crypto");
+const crypto = require("crypto");
 const { Prisma } = require("@prisma/client");
 const { prisma } = require("../config/db");
 const ApiError = require("../utils/ApiError");
 const { getSellerByUser } = require("./ownership.service");
 const { canTransitionOrderStatus } = require("../modules/orders/order-status");
-const { validateCartForCheckout } = require("./cart.service");
 const { priceReselling } = require("../modules/checkout/checkout.pricing");
 const {
   createManyNotifications,
@@ -491,39 +490,53 @@ async function createSellerShipment(user, orderId, body) {
 async function listCustomerOrders(user, page = 1, limit = 10) {
   const skip = (page - 1) * limit;
 
-  const [orders, total] = await Promise.all([
-    prisma.order.findMany({
-      where: {
-        userId: user.id,
-      },
-      include: {
-        sellerOrders: {
-          include: {
-            items: true,
-            shipment: true,
-            statusHistory: {
-              orderBy: { createdAt: "desc" },
-            },
-          },
-        },
-        orderItems: true,
-        orderStatusHistories: {
-          orderBy: { createdAt: "desc" },
-        },
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-      skip,
-      take: limit,
-    }),
+  const rows = await prisma.$queryRaw`
+    WITH paged AS (
+      SELECT o.*, COUNT(*) OVER() AS "_total"
+      FROM "orders" o
+      WHERE o."userId" = ${user.id}
+      ORDER BY o."createdAt" DESC
+      LIMIT ${limit} OFFSET ${skip}
+    )
+    SELECT
+      paged.*,
+      COALESCE(so_agg.data, '[]'::json) AS "sellerOrders",
+      COALESCE(oi_agg.data, '[]'::json) AS "orderItems",
+      COALESCE(osh_agg.data, '[]'::json) AS "orderStatusHistories"
+    FROM paged
+    LEFT JOIN LATERAL (
+      SELECT json_agg(
+        json_build_object(
+          'id', so."id",
+          'orderId', so."orderId",
+          'sellerId', so."sellerId",
+          'status', so."status"::text,
+          'totalAmount', so."totalAmount",
+          'createdAt', so."createdAt",
+          'updatedAt', so."updatedAt",
+          'shipment', CASE WHEN sh."id" IS NULL THEN NULL ELSE row_to_json(sh.*) END
+        )
+        ORDER BY so."createdAt" ASC
+      ) AS data
+      FROM "seller_orders" so
+      LEFT JOIN "shipments" sh ON sh."sellerOrderId" = so."id"
+      WHERE so."orderId" = paged."id"
+    ) so_agg ON true
+    LEFT JOIN LATERAL (
+      SELECT json_agg(oi.* ORDER BY oi."createdAt" ASC) AS data
+      FROM "order_items" oi
+      WHERE oi."orderId" = paged."id"
+    ) oi_agg ON true
+    LEFT JOIN LATERAL (
+      SELECT json_agg(osh.* ORDER BY osh."createdAt" DESC) AS data
+      FROM "order_status_history" osh
+      WHERE osh."orderId" = paged."id"
+    ) osh_agg ON true
+    ORDER BY paged."createdAt" DESC
+  `;
 
-    prisma.order.count({
-      where: {
-        userId: user.id,
-      },
-    }),
-  ]);
+  const total = rows.length > 0 ? Number(rows[0]._total) : 0;
+  const orders = rows.map(({ _total, ...order }) => order);
 
   return {
     orders,
@@ -666,27 +679,36 @@ async function createOrder(user, body = {}, idempotencyKey) {
   try {
     const createdOrder = await prisma.$transaction(
       async (tx) => {
-        await validateCartForCheckout(user.id, tx);
+        // Fetch cart + items + variant + product + inventory in a single query.
+        const cartRows = await tx.$queryRaw`
+          SELECT
+            c."id" AS "cartId",
+            ci."id" AS "cartItemId",
+            ci."variantId" AS "variantId",
+            ci."quantity" AS "quantity",
+            pv."name" AS "variantName",
+            pv."sku" AS "sku",
+            pv."attributes" AS "attributes",
+            pv."price" AS "price",
+            pv."isActive" AS "variantIsActive",
+            p."name" AS "productName",
+            p."sellerId" AS "sellerId",
+            p."status"::text AS "productStatus",
+            inv."quantityAvailable" AS "quantityAvailable",
+            inv."quantityReserved" AS "quantityReserved"
+          FROM "carts" c
+          LEFT JOIN "cart_items" ci ON ci."cartId" = c."id"
+          LEFT JOIN "product_variants" pv ON pv."id" = ci."variantId"
+          LEFT JOIN "products" p ON p."id" = pv."productId"
+          LEFT JOIN "inventory" inv ON inv."variantId" = pv."id"
+          WHERE c."userId" = ${user.id}
+        `;
 
-        const cart = await tx.cart.findUnique({
-          where: { userId: user.id },
-          include: {
-            items: {
-              include: {
-                variant: {
-                  include: {
-                    product: true,
-                    inventory: true,
-                  },
-                },
-              },
-            },
-          },
-        });
-
-        if (!cart || cart.items.length === 0) {
+        if (!cartRows || cartRows.length === 0 || cartRows[0].cartItemId === null) {
           throw ApiError.badRequest("Cart is empty");
         }
+
+        const cartId = cartRows[0].cartId;
 
         const address = body.addressId
           ? await tx.address.findFirst({
@@ -704,37 +726,35 @@ async function createOrder(user, body = {}, idempotencyKey) {
         let grandTotal = new Prisma.Decimal(0);
         const flatItems = [];
 
-        for (const cartItem of cart.items) {
-          const variant = cartItem.variant;
-          const product = variant.product;
-          const quantity = cartItem.quantity;
+        for (const row of cartRows) {
+          const quantity = Number(row.quantity);
 
           if (
-            !variant.isActive ||
-            product.status !== "ACTIVE" ||
-            !variant.inventory
+            !row.variantIsActive ||
+            row.productStatus !== "ACTIVE" ||
+            row.quantityAvailable === null ||
+            row.quantityAvailable === undefined
           ) {
             throw ApiError.conflict(
-              `Product is unavailable: ${product.name}`
+              `Product is unavailable: ${row.productName}`
             );
           }
 
           const available =
-            variant.inventory.quantityAvailable -
-            variant.inventory.quantityReserved;
+            Number(row.quantityAvailable) - Number(row.quantityReserved ?? 0);
 
           if (available < quantity) {
             throw ApiError.conflict(
-              `Insufficient stock for ${product.name}`
+              `Insufficient stock for ${row.productName}`
             );
           }
 
-          const unitPrice = new Prisma.Decimal(variant.price.toString());
+          const unitPrice = new Prisma.Decimal(row.price.toString());
           const subtotal = unitPrice.mul(quantity);
 
           grandTotal = grandTotal.plus(subtotal);
 
-          const sellerId = product.sellerId;
+          const sellerId = row.sellerId;
 
           if (!sellerGroups.has(sellerId)) {
             sellerGroups.set(sellerId, {
@@ -746,12 +766,12 @@ async function createOrder(user, body = {}, idempotencyKey) {
           const group = sellerGroups.get(sellerId);
           group.totalAmount = group.totalAmount.plus(subtotal);
 
-                   const lineItem = {
-            variantId: variant.id,
-            productName: product.name,
-            variantName: variant.name,
-            variantAttributes: variant.attributes ?? null,
-            sku: variant.sku,
+          const lineItem = {
+            variantId: row.variantId,
+            productName: row.productName,
+            variantName: row.variantName,
+            variantAttributes: row.attributes ?? null,
+            sku: row.sku,
             unitPrice,
             quantity,
             subtotal,
@@ -760,7 +780,7 @@ async function createOrder(user, body = {}, idempotencyKey) {
           flatItems.push(lineItem);
         }
 
-                let orderTotal = grandTotal;
+        let orderTotal = grandTotal;
         let resellingData = {};
         let resellerId = null;
 
@@ -796,7 +816,8 @@ async function createOrder(user, body = {}, idempotencyKey) {
             shippingCharge: priced.shippingCharge,
             resellerMarginTotal: priced.marginTotal,
           };
-        }        
+        }
+
         const order = await tx.order.create({
           data: {
             orderNumber: generateOrderNumber(),
@@ -818,111 +839,153 @@ async function createOrder(user, body = {}, idempotencyKey) {
           },
         });
 
-        for (const [sellerId, group] of sellerGroups) {
-          const sellerOrder = await tx.sellerOrder.create({
-            data: {
-              orderId: order.id,
-              sellerId,
-              status: "PENDING_PAYMENT",
-              totalAmount: group.totalAmount,
-            },
-          });
+        // Batch-create all sellerOrders in one query.
+        const sellerGroupEntries = [...sellerGroups.entries()];
+        const createdSellerOrders = await tx.sellerOrder.createManyAndReturn({
+          data: sellerGroupEntries.map(([sellerId, group]) => ({
+            orderId: order.id,
+            sellerId,
+            status: "PENDING_PAYMENT",
+            totalAmount: group.totalAmount,
+          })),
+        });
 
+        const sellerOrderBySeller = new Map(
+          createdSellerOrders.map((so) => [so.sellerId, so])
+        );
+
+        // Batch-create all orderItems in one query.
+        const orderItemsPayload = [];
+        for (const [sellerId, group] of sellerGroupEntries) {
+          const so = sellerOrderBySeller.get(sellerId);
           for (const item of group.items) {
-            const orderItem = await tx.orderItem.create({
-              data: {
-                orderId: order.id,
-                sellerOrderId: sellerOrder.id,
-                ...item,
-              },
-            });
-
-            // Reseller earning + ledger event (same transaction as the order).
-            if (resellerId) {
-              const earningAmount = item.resellerMargin.mul(item.quantity);
-              if (earningAmount.gt(0)) {
-                await tx.resellerEarning.create({
-                  data: {
-                    resellerId,
-                    orderId: order.id,
-                    orderItemId: orderItem.id,
-                    quantity: item.quantity,
-                    amount: earningAmount,
-                    status: "PENDING",
-                    events: {
-                      create: {
-                        type: "ACCRUED",
-                        amountDelta: earningAmount,
-                        reason: "Reseller order placed",
-                        actorId: user.id,
-                      },
-                    },
-                  },
-                });
-              }
-            }
-          }
-
-          await tx.orderStatusHistory.create({
-            data: {
+            orderItemsPayload.push({
               orderId: order.id,
-              sellerOrderId: sellerOrder.id,
-              oldStatus: null,
-              newStatus: "PENDING_PAYMENT",
-              changedBy: user.id,
-              note: "Order created",
-            },
-          });
+              sellerOrderId: so.id,
+              ...item,
+            });
+          }
         }
 
-        await tx.orderStatusHistory.create({
-          data: {
+        const createdOrderItems = await tx.orderItem.createManyAndReturn({
+          data: orderItemsPayload,
+        });
+
+        // Batch-create reseller earnings and ledger events if reselling.
+        if (resellerId) {
+          const earningRows = createdOrderItems
+            .map((oi) => {
+              const margin = new Prisma.Decimal(oi.resellerMargin?.toString() || "0");
+              const earningAmount = margin.mul(oi.quantity);
+              return earningAmount.gt(0)
+                ? {
+                    resellerId,
+                    orderId: order.id,
+                    orderItemId: oi.id,
+                    quantity: oi.quantity,
+                    amount: earningAmount,
+                    status: "PENDING",
+                  }
+                : null;
+            })
+            .filter(Boolean);
+
+          if (earningRows.length > 0) {
+            const createdEarnings = await tx.resellerEarning.createManyAndReturn({
+              data: earningRows,
+            });
+            await tx.resellerEarningEvent.createMany({
+              data: createdEarnings.map((e) => ({
+                earningId: e.id,
+                type: "ACCRUED",
+                amountDelta: e.amount,
+                reason: "Reseller order placed",
+                actorId: user.id,
+              })),
+            });
+          }
+        }
+
+        // Batch-create all status history entries (seller orders + parent order) in one query.
+        const statusHistoryRows = [
+          ...createdSellerOrders.map((so) => ({
+            orderId: order.id,
+            sellerOrderId: so.id,
+            oldStatus: null,
+            newStatus: "PENDING_PAYMENT",
+            changedBy: user.id,
+            note: "Order created",
+          })),
+          {
             orderId: order.id,
             oldStatus: null,
             newStatus: "PENDING_PAYMENT",
             changedBy: user.id,
             note: "Order created",
           },
-        });
+        ];
+        await tx.orderStatusHistory.createMany({ data: statusHistoryRows });
 
-        for (const cartItem of cart.items) {
-          const quantity = cartItem.quantity;
-          const variantId = cartItem.variantId;
-
+        // Reserve inventory for all items in a single SQL statement.
+        if (cartRows.length === 1) {
+          const qty = Number(cartRows[0].quantity);
           const reserved = await tx.$executeRaw`
             UPDATE "inventory"
-            SET "quantityReserved" = "quantityReserved" + ${quantity},
+            SET "quantityReserved" = "quantityReserved" + ${qty},
                 "updatedAt" = NOW()
-            WHERE "variantId" = ${variantId}
-              AND ("quantityAvailable" - "quantityReserved") >= ${quantity}
+            WHERE "variantId" = ${cartRows[0].variantId}
+              AND ("quantityAvailable" - "quantityReserved") >= ${qty}
           `;
-
           if (reserved !== 1) {
             throw ApiError.conflict(
-              `Stock changed while placing order for ${cartItem.variant.product.name}`
+              `Stock changed while placing order for ${cartRows[0].productName}`
+            );
+          }
+        } else {
+          const values = Prisma.join(
+            cartRows.map(
+              (r) => Prisma.sql`(${r.variantId}, ${Number(r.quantity)}::int)`
+            )
+          );
+          const reserved = await tx.$executeRaw`
+            UPDATE "inventory" AS inv
+            SET "quantityReserved" = inv."quantityReserved" + v."qty",
+                "updatedAt" = NOW()
+            FROM (VALUES ${values}) AS v("variantId", "qty")
+            WHERE inv."variantId" = v."variantId"
+              AND (inv."quantityAvailable" - inv."quantityReserved") >= v."qty"
+          `;
+          if (reserved !== cartRows.length) {
+            throw ApiError.conflict(
+              "Stock changed while placing order for one or more items"
             );
           }
         }
 
         await tx.cartItem.deleteMany({
-          where: { cartId: cart.id },
+          where: { cartId },
         });
 
-        return tx.order.findUnique({
-          where: { id: order.id },
-          include: {
-            sellerOrders: {
-              include: {
-                items: true,
-                shipment: true,
-              },
-            },
-            orderItems: true,
-            orderStatusHistories: {
-              orderBy: { createdAt: "desc" },
-            },
-          },
-        });
+        // Assemble order shape in memory instead of running 6 extra SELECT queries.
+        const itemsBySellerOrder = new Map();
+        for (const oi of createdOrderItems) {
+          if (!itemsBySellerOrder.has(oi.sellerOrderId)) {
+            itemsBySellerOrder.set(oi.sellerOrderId, []);
+          }
+          itemsBySellerOrder.get(oi.sellerOrderId).push(oi);
+        }
+
+        return {
+          ...order,
+          _isNew: true,
+          sellerOrders: createdSellerOrders.map((so) => ({
+            ...so,
+            items: itemsBySellerOrder.get(so.id) || [],
+            shipment: null,
+          })),
+          orderItems: createdOrderItems,
+          orderStatusHistories: statusHistoryRows,
+        };
       },
       {
         maxWait: 10000,
@@ -930,7 +993,10 @@ async function createOrder(user, body = {}, idempotencyKey) {
       }
     );
 
-    await notifyOrderPlaced(createdOrder);
+    // Send notifications asynchronously so checkout returns immediately.
+    notifyOrderPlaced(createdOrder).catch((err) => {
+      console.error("[notifications] Order placed notification failed:", err?.message);
+    });
 
     return createdOrder;
   } catch (error) {

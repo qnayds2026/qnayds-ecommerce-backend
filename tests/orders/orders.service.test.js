@@ -1,21 +1,23 @@
 jest.mock("../../src/config/db", () => ({
   prisma: {
     order: {
-  findFirst: jest.fn(),
-},
-sellerOrder: {
-  findFirst: jest.fn(),
-},
+      findFirst: jest.fn(),
+    },
+    sellerOrder: {
+      findFirst: jest.fn(),
+    },
+    sellerProfile: {
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    notification: {
+      createMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
     $transaction: jest.fn(),
   },
 }));
 
 jest.mock("../../src/services/ownership.service", () => ({
   getSellerByUser: jest.fn(),
-}));
-
-jest.mock("../../src/services/cart.service", () => ({
-  validateCartForCheckout: jest.fn(),
 }));
 
 const {
@@ -25,7 +27,6 @@ const {
 } = require("../../src/services/orders.service");
 
 const { prisma } = require("../../src/config/db");
-const { validateCartForCheckout } = require("../../src/services/cart.service");
 const { getSellerByUser } = require("../../src/services/ownership.service");
 
 describe("Orders Service - createOrder", () => {
@@ -33,6 +34,8 @@ describe("Orders Service - createOrder", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.sellerProfile.findMany.mockResolvedValue([]);
+    prisma.notification.createMany.mockResolvedValue({ count: 0 });
   });
 
   test("should reject when Idempotency-Key is missing", async () => {
@@ -70,41 +73,42 @@ describe("Orders Service - createOrder", () => {
 
   test("should create order, seller order, item snapshot and reserve stock", async () => {
     prisma.order.findFirst.mockResolvedValue(null);
-    validateCartForCheckout.mockResolvedValue(undefined);
 
-    const createdOrder = { id: "order-1" };
-    const createdSellerOrder = { id: "seller-order-1" };
-    const finalOrder = { id: "order-1", status: "PENDING_PAYMENT" };
+    const createdOrder = { id: "order-1", orderNumber: "QO-1", userId: user.id, status: "PENDING_PAYMENT" };
+    const createdSellerOrder = { id: "seller-order-1", orderId: "order-1", sellerId: "seller-1", status: "PENDING_PAYMENT" };
+    const createdOrderItem = {
+      id: "order-item-1",
+      orderId: "order-1",
+      sellerOrderId: "seller-order-1",
+      variantId: "variant-1",
+      productName: "Test Product",
+      variantName: "Large",
+      variantAttributes: { size: "Large", color: "Blue" },
+      sku: "SKU-001",
+      unitPrice: "100.5",
+      quantity: 2,
+      subtotal: "201",
+    };
 
     const tx = {
-      cart: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: "cart-1",
-          items: [
-            {
-              variantId: "variant-1",
-              quantity: 2,
-              variant: {
-                id: "variant-1",
-                name: "Large",
-                sku: "SKU-001",
-                attributes: { size: "Large", color: "Blue" },
-                price: "100.50",
-                isActive: true,
-                inventory: {
-                  quantityAvailable: 10,
-                  quantityReserved: 2,
-                },
-                product: {
-                  name: "Test Product",
-                  sellerId: "seller-1",
-                  status: "ACTIVE",
-                },
-              },
-            },
-          ],
-        }),
-      },
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          cartId: "cart-1",
+          cartItemId: "cart-item-1",
+          variantId: "variant-1",
+          quantity: 2,
+          variantName: "Large",
+          sku: "SKU-001",
+          attributes: { size: "Large", color: "Blue" },
+          price: "100.50",
+          variantIsActive: true,
+          productName: "Test Product",
+          sellerId: "seller-1",
+          productStatus: "ACTIVE",
+          quantityAvailable: 10,
+          quantityReserved: 2,
+        },
+      ]),
       address: {
         findFirst: jest.fn().mockResolvedValue({
           recipientName: "Customer",
@@ -119,16 +123,15 @@ describe("Orders Service - createOrder", () => {
       },
       order: {
         create: jest.fn().mockResolvedValue(createdOrder),
-        findUnique: jest.fn().mockResolvedValue(finalOrder),
       },
       sellerOrder: {
-        create: jest.fn().mockResolvedValue(createdSellerOrder),
+        createManyAndReturn: jest.fn().mockResolvedValue([createdSellerOrder]),
       },
       orderItem: {
-        create: jest.fn().mockResolvedValue({}),
+        createManyAndReturn: jest.fn().mockResolvedValue([createdOrderItem]),
       },
       orderStatusHistory: {
-        create: jest.fn().mockResolvedValue({}),
+        createMany: jest.fn().mockResolvedValue({ count: 2 }),
       },
       $executeRaw: jest.fn().mockResolvedValue(1),
       cartItem: {
@@ -140,15 +143,18 @@ describe("Orders Service - createOrder", () => {
 
     const result = await createOrder(user, {}, "checkout-123");
 
-    expect(result).toEqual(finalOrder);
+    expect(result.id).toBe("order-1");
+    expect(result.status).toBe("PENDING_PAYMENT");
+    expect(result.sellerOrders).toHaveLength(1);
+    expect(result.orderItems).toEqual([createdOrderItem]);
     expect(tx.order.create).toHaveBeenCalledTimes(1);
-    expect(tx.sellerOrder.create).toHaveBeenCalledTimes(1);
-    expect(tx.orderItem.create).toHaveBeenCalledTimes(1);
+    expect(tx.sellerOrder.createManyAndReturn).toHaveBeenCalledTimes(1);
+    expect(tx.orderItem.createManyAndReturn).toHaveBeenCalledTimes(1);
 
     const orderData = tx.order.create.mock.calls[0][0].data;
     expect(orderData.totalAmount.toString()).toBe("201");
 
-    const itemData = tx.orderItem.create.mock.calls[0][0].data;
+    const itemData = tx.orderItem.createManyAndReturn.mock.calls[0][0].data[0];
     expect(itemData.variantAttributes).toEqual({
       size: "Large",
       color: "Blue",
@@ -156,40 +162,32 @@ describe("Orders Service - createOrder", () => {
     expect(itemData.unitPrice.toString()).toBe("100.5");
     expect(itemData.quantity).toBe(2);
 
+    expect(tx.orderStatusHistory.createMany).toHaveBeenCalledTimes(1);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     expect(tx.cartItem.deleteMany).toHaveBeenCalledTimes(1);
   });
 test("should reject checkout when stock reservation fails", async () => {
   prisma.order.findFirst.mockResolvedValue(null);
-  validateCartForCheckout.mockResolvedValue(undefined);
 
   const tx = {
-    cart: {
-      findUnique: jest.fn().mockResolvedValue({
-        id: "cart-1",
-        items: [{
-          variantId: "variant-1",
-          quantity: 2,
-          variant: {
-            id: "variant-1",
-            name: "Large",
-            sku: "SKU-001",
-            attributes: null,
-            price: "100",
-            isActive: true,
-            inventory: {
-              quantityAvailable: 5,
-              quantityReserved: 0,
-            },
-            product: {
-              name: "Test Product",
-              sellerId: "seller-1",
-              status: "ACTIVE",
-            },
-          },
-        }],
-      }),
-    },
+    $queryRaw: jest.fn().mockResolvedValue([
+      {
+        cartId: "cart-1",
+        cartItemId: "cart-item-1",
+        variantId: "variant-1",
+        quantity: 2,
+        variantName: "Large",
+        sku: "SKU-001",
+        attributes: null,
+        price: "100",
+        variantIsActive: true,
+        productName: "Test Product",
+        sellerId: "seller-1",
+        productStatus: "ACTIVE",
+        quantityAvailable: 5,
+        quantityReserved: 0,
+      },
+    ]),
     address: {
       findFirst: jest.fn().mockResolvedValue({
         recipientName: "Customer",
@@ -205,13 +203,13 @@ test("should reject checkout when stock reservation fails", async () => {
       create: jest.fn().mockResolvedValue({ id: "order-1" }),
     },
     sellerOrder: {
-      create: jest.fn().mockResolvedValue({ id: "seller-order-1" }),
+      createManyAndReturn: jest.fn().mockResolvedValue([{ id: "seller-order-1", sellerId: "seller-1" }]),
     },
     orderItem: {
-      create: jest.fn().mockResolvedValue({}),
+      createManyAndReturn: jest.fn().mockResolvedValue([{ id: "order-item-1", sellerOrderId: "seller-order-1" }]),
     },
     orderStatusHistory: {
-      create: jest.fn().mockResolvedValue({}),
+      createMany: jest.fn().mockResolvedValue({ count: 2 }),
     },
     $executeRaw: jest.fn().mockResolvedValue(0),
     cartItem: {
@@ -229,15 +227,9 @@ test("should reject checkout when stock reservation fails", async () => {
 });
 test("should reject checkout when cart is empty", async () => {
   prisma.order.findFirst.mockResolvedValue(null);
-  validateCartForCheckout.mockResolvedValue(undefined);
 
   const tx = {
-    cart: {
-      findUnique: jest.fn().mockResolvedValue({
-        id: "cart-1",
-        items: [],
-      }),
-    },
+    $queryRaw: jest.fn().mockResolvedValue([{ cartId: "cart-1", cartItemId: null }]),
   };
 
   prisma.$transaction.mockImplementation(async (callback) => callback(tx));
@@ -249,34 +241,26 @@ test("should reject checkout when cart is empty", async () => {
 
 test("should reject checkout when delivery address is invalid", async () => {
   prisma.order.findFirst.mockResolvedValue(null);
-  validateCartForCheckout.mockResolvedValue(undefined);
 
   const tx = {
-    cart: {
-      findUnique: jest.fn().mockResolvedValue({
-        id: "cart-1",
-        items: [{
-          variantId: "variant-1",
-          quantity: 1,
-          variant: {
-            id: "variant-1",
-            name: "Large",
-            sku: "SKU-001",
-            price: "100",
-            isActive: true,
-            inventory: {
-              quantityAvailable: 5,
-              quantityReserved: 0,
-            },
-            product: {
-              name: "Test Product",
-              sellerId: "seller-1",
-              status: "ACTIVE",
-            },
-          },
-        }],
-      }),
-    },
+    $queryRaw: jest.fn().mockResolvedValue([
+      {
+        cartId: "cart-1",
+        cartItemId: "cart-item-1",
+        variantId: "variant-1",
+        quantity: 1,
+        variantName: "Large",
+        sku: "SKU-001",
+        attributes: null,
+        price: "100",
+        variantIsActive: true,
+        productName: "Test Product",
+        sellerId: "seller-1",
+        productStatus: "ACTIVE",
+        quantityAvailable: 5,
+        quantityReserved: 0,
+      },
+    ]),
     address: {
       findFirst: jest.fn().mockResolvedValue(null),
     },
