@@ -76,7 +76,7 @@ async function quote(user, body) {
     subtotal: priced.subtotal.toFixed(2),
     shippingCharge: priced.shippingCharge.toFixed(2),
     marginPerUnit: priced.margin.toFixed(2),
-    maxMarginPerUnit: priced.maxMargin.toFixed(2),
+    maxMarginPerUnit: priced.maxMargin ? priced.maxMargin.toFixed(2) : null,
     marginTotal: priced.marginTotal.toFixed(2),
     customerTotal: priced.customerTotal.toFixed(2),
   };

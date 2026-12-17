@@ -8,7 +8,6 @@ const razorpay = require("../payments/razorpay.service");
 const {
   getApprovedReseller,
   getShippingCharge,
-  getMaxMarginPercent,
 } = require("./reseller.service");
 
 const D = Prisma.Decimal;
@@ -77,7 +76,6 @@ async function createResellerOrder(user, body, idempotencyKey) {
   }
 
   const shippingCharge = getShippingCharge();
-  const maxPercent = getMaxMarginPercent();
 
   try {
     const createdOrder = await prisma.$transaction(
@@ -137,19 +135,6 @@ async function createResellerOrder(user, body, idempotencyKey) {
 
           const unitPrice = new D(variant.price.toString());
           const marginPerUnit = new D(item.margin);
-
-          const maxMargin = unitPrice
-            .mul(maxPercent)
-            .div(100)
-            .toDecimalPlaces(2, D.ROUND_DOWN);
-
-          if (marginPerUnit.gt(maxMargin)) {
-            throw ApiError.badRequest(
-              `Margin for ${product.name} cannot be more than ${maxMargin.toFixed(
-                2
-              )} per unit`
-            );
-          }
 
           const subtotal = unitPrice.mul(item.quantity);
 

@@ -282,16 +282,6 @@ async function quoteMargin(user, body) {
 
   const unitPrice = new D(variant.price);
   const marginPerUnit = new D(body.margin);
-  const maxMarginPerUnit = unitPrice
-    .mul(getMaxMarginPercent())
-    .div(100)
-    .toDecimalPlaces(2, D.ROUND_DOWN);
-
-  if (marginPerUnit.gt(maxMarginPerUnit)) {
-    throw ApiError.badRequest(
-      `Margin cannot be more than ${maxMarginPerUnit.toFixed(2)} per unit`
-    );
-  }
 
   const itemsTotal = unitPrice.mul(body.quantity);
   const marginTotal = marginPerUnit.mul(body.quantity);
@@ -305,7 +295,7 @@ async function quoteMargin(user, body) {
     currency: "INR",
     unitPrice: unitPrice.toFixed(2),
     marginPerUnit: marginPerUnit.toFixed(2),
-    maxMarginPerUnit: maxMarginPerUnit.toFixed(2),
+    maxMarginPerUnit: null,
     itemsTotal: itemsTotal.toFixed(2),
     marginTotal: marginTotal.toFixed(2),
     shippingCharge: shippingCharge.toFixed(2),
