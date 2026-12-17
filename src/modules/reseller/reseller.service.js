@@ -78,6 +78,7 @@ async function createProfile(user, body) {
       userId: user.id,
       displayName: body.displayName,
       phone: body.phone ?? null,
+      status: "APPROVED",
     },
     select: profileSelect,
   });
