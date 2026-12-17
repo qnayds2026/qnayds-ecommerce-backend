@@ -29,19 +29,21 @@ beforeEach(() => {
 });
 
 describe("reseller.service createProfile", () => {
-  it("creates a PENDING profile for the logged-in user", async () => {
+  it("creates an APPROVED profile for the logged-in user", async () => {
     prisma.resellerProfile.findUnique.mockResolvedValue(null);
-    prisma.resellerProfile.create.mockResolvedValue(profile());
+    prisma.resellerProfile.create.mockResolvedValue(
+      profile({ status: "APPROVED" })
+    );
 
     const result = await resellerService.createProfile(user, {
       displayName: "Test Reseller",
     });
 
-    expect(result.status).toBe("PENDING");
+    expect(result.status).toBe("APPROVED");
     const arg = prisma.resellerProfile.create.mock.calls[0][0];
     expect(arg.data.userId).toBe("user_1");
     expect(arg.data.phone).toBeNull();
-    expect(arg.data).not.toHaveProperty("status");
+    expect(arg.data.status).toBe("APPROVED");
   });
 
   it("rejects a second profile for the same user with 409", async () => {
