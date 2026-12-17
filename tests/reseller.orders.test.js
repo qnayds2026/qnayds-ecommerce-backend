@@ -109,15 +109,15 @@ describe("reseller.service quoteMargin", () => {
     });
   });
 
-  it("rejects margin above the allowed limit", async () => {
-    await expect(
-      resellerService.quoteMargin(user, {
-        variantId: "variant_1",
-        quantity: 1,
-        margin: 600,
-      })
-    ).rejects.toMatchObject({
-      statusCode: 400,
+  it("allows any non-negative margin without an upper cap", async () => {
+    const result = await resellerService.quoteMargin(user, {
+      variantId: "variant_1",
+      quantity: 1,
+      margin: 1500,
     });
+
+    expect(result.marginPerUnit).toBe("1500.00");
+    expect(result.maxMarginPerUnit).toBeNull();
+    expect(result.customerTotal).toBe("2500.00");
   });
 });

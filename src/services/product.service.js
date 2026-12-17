@@ -28,6 +28,7 @@ async function createProduct(user, data) {
       description: data.description,
       brand: data.brand,
       status: "ACTIVE",
+      isResellable: data.isResellable ?? true,
     },
   });
 }
@@ -75,7 +76,7 @@ async function getProductById(id) {
     include: {
       variants: { where: { isActive: true }, include: { inventory: true } },
       images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
-},
+    },
   });
   if (!product) throw ApiError.notFound("Product not found");
   return product;

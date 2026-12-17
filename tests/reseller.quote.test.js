@@ -260,18 +260,17 @@ describe("reseller.orders.service createResellerOrder", () => {
       expect(tx.order.create).not.toHaveBeenCalled();
     });
 
-    it("rejects a margin above the maximum with 400", async () => {
-      await expect(
-        resellerOrders.createResellerOrder(
-          user,
-          body({ items: [{ variantId: "var_1", quantity: 1, margin: "50.01" }] }),
-          "key-1"
-        )
-      ).rejects.toMatchObject({ statusCode: 400 });
-      expect(tx.order.create).not.toHaveBeenCalled();
+    it("accepts a high margin without an upper limit", async () => {
+      await resellerOrders.createResellerOrder(
+        user,
+        body({ items: [{ variantId: "var_1", quantity: 1, margin: "250.00" }] }),
+        "key-1"
+      );
+
+      expect(tx.order.create).toHaveBeenCalledTimes(1);
     });
 
-    it("accepts a margin equal to the maximum", async () => {
+    it("accepts a margin equal to 50", async () => {
       await resellerOrders.createResellerOrder(
         user,
         body({ items: [{ variantId: "var_1", quantity: 1, margin: "50" }] }),
