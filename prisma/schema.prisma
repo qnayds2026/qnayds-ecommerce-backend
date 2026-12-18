@@ -61,6 +61,12 @@ enum OrderStatus {
   REFUNDED
 }
 
+enum CustomerVerificationStatus {
+  PENDING
+  VERIFIED
+  NOT_VERIFIED
+}
+
 enum NotificationType {
   ORDER_PLACED
   ORDER_CONFIRMED
@@ -94,6 +100,7 @@ model User {
 
   sellerProfile            SellerProfile?
   resellerProfile          ResellerProfile?
+  sellerOrderVerifications SellerOrder[]           @relation("SellerOrderVerifiedBy")
   sellerStatusActions      SellerStatusHistory[]   @relation("SellerStatusHistoryAdmin")
   productModerationActions ProductStatusHistory[]  @relation("ProductStatusHistoryAdmin")
   customerStatusHistory    CustomerStatusHistory[] @relation("CustomerStatusHistoryCustomer")
@@ -108,14 +115,17 @@ model User {
   notifications            Notification[]
   reviews                  Review[]
 
+  @@index([role])
+  @@index([status])
   @@map("users")
 }
 
 model SellerProfile {
-  id          String       @id @default(cuid())
-  userId      String       @unique
-  shopName    String       @unique
-  description String?
+  id            String       @id @default(cuid())
+  userId        String       @unique
+  shopName      String       @unique
+  contactPhone  String?
+  description   String?
   gstNumber     String?
   idProofType   IdProofType?
   idProofNumber String?
@@ -125,9 +135,9 @@ model SellerProfile {
   state         String?
   postalCode    String?
   country       String?      @default("India")
-  status      SellerStatus @default(PENDING)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  status        SellerStatus @default(PENDING)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
 
   user          User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
   products      Product[]
@@ -148,17 +158,17 @@ model OrderItem {
   variantName       String?
   variantAttributes Json?
   sku               String
-  unitPrice         Decimal @db.Decimal(12, 2)
+  unitPrice         Decimal  @db.Decimal(12, 2)
   quantity          Int
-  subtotal          Decimal @db.Decimal(12, 2)
-  resellerMargin Decimal? @db.Decimal(12, 2)
+  subtotal          Decimal  @db.Decimal(12, 2)
+  resellerMargin    Decimal? @db.Decimal(12, 2)
 
   createdAt DateTime @default(now())
 
-  order       Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  sellerOrder SellerOrder    @relation(fields: [sellerOrderId], references: [id], onDelete: Restrict)
-  variant     ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
-  returnItems ReturnItem[]
+  order           Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  sellerOrder     SellerOrder      @relation(fields: [sellerOrderId], references: [id], onDelete: Restrict)
+  variant         ProductVariant   @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  returnItems     ReturnItem[]
   resellerEarning ResellerEarning?
 
   @@index([orderId])
@@ -188,26 +198,26 @@ model Category {
 }
 
 model Product {
-  id          String        @id @default(cuid())
-  sellerId    String
-  categoryId  String
-  name        String
-  slug        String        @unique
-  description String?
-  brand       String?
-  status      ProductStatus @default(DRAFT)
+  id           String        @id @default(cuid())
+  sellerId     String
+  categoryId   String
+  name         String
+  slug         String        @unique
+  description  String?
+  brand        String?
+  status       ProductStatus @default(DRAFT)
   isResellable Boolean       @default(false)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
 
-  seller        SellerProfile          @relation(fields: [sellerId], references: [id], onDelete: Restrict)
-  category      Category               @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  variants      ProductVariant[]
-  images        ProductImage[]
+  seller         SellerProfile          @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  category       Category               @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  variants       ProductVariant[]
+  images         ProductImage[]
   resellerShares ResellerProductShare[]
-  wishlistItems WishlistItem[]
-  statusHistory ProductStatusHistory[]
-  reviews       Review[]
+  wishlistItems  WishlistItem[]
+  statusHistory  ProductStatusHistory[]
+  reviews        Review[]
 
   @@index([sellerId, status])
   @@index([categoryId, status])
@@ -290,7 +300,7 @@ model Order {
   totalAmount Decimal @db.Decimal(12, 2)
   currency    String  @default("INR")
 
-  shippingCharge      Decimal @default(0) @db.Decimal(12, 2)
+  shippingCharge      Decimal  @default(0) @db.Decimal(12, 2)
   resellerMarginTotal Decimal? @db.Decimal(12, 2)
   resellerId          String?
   resellerShareId     String?
@@ -314,10 +324,10 @@ model Order {
   orderItems           OrderItem[]
   orderStatusHistories OrderStatusHistory[]
   payments             Payment[]
-  reseller         ResellerProfile?      @relation(fields: [resellerId], references: [id], onDelete: Restrict)
-  resellerShare    ResellerProductShare? @relation(fields: [resellerShareId], references: [id], onDelete: Restrict)
-  resellerEarnings ResellerEarning[]
-  invoice          Invoice?
+  reseller             ResellerProfile?      @relation(fields: [resellerId], references: [id], onDelete: Restrict)
+  resellerShare        ResellerProductShare? @relation(fields: [resellerShareId], references: [id], onDelete: Restrict)
+  resellerEarnings     ResellerEarning[]
+  invoice              Invoice?
   returnRequests       ReturnRequest[]
   reviews              Review[]
 
@@ -334,13 +344,21 @@ model SellerOrder {
   sellerId String
   status   OrderStatus @default(PENDING_PAYMENT)
 
+  customerVerificationStatus CustomerVerificationStatus @default(PENDING)
+  customerVerifiedAt         DateTime?
+  customerVerifiedById       String?
+  customerVerificationNote   String?
+
   totalAmount Decimal @db.Decimal(12, 2)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  order          Order                @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  seller         SellerProfile        @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  order  Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  seller SellerProfile @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+
+  customerVerifiedBy User? @relation("SellerOrderVerifiedBy", fields: [customerVerifiedById], references: [id], onDelete: SetNull)
+
   items          OrderItem[]
   shipment       Shipment?
   statusHistory  OrderStatusHistory[]
@@ -386,6 +404,7 @@ model OrderStatusHistory {
 
   @@index([orderId, createdAt])
   @@index([changedBy])
+  @@index([sellerOrderId])
   @@map("order_status_history")
 }
 
@@ -611,6 +630,7 @@ enum ReturnReason {
   CHANGED_MIND
   OTHER
 }
+
 enum RefundMethod {
   UPI
   BANK
@@ -883,10 +903,10 @@ model ResellerEarning {
   createdAt    DateTime              @default(now())
   updatedAt    DateTime              @updatedAt
 
-  reseller   ResellerProfile       @relation(fields: [resellerId], references: [id], onDelete: Restrict)
-  order      Order                 @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  orderItem  OrderItem             @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
-  settlement ResellerSettlement?   @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  reseller   ResellerProfile        @relation(fields: [resellerId], references: [id], onDelete: Restrict)
+  order      Order                  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItem  OrderItem              @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  settlement ResellerSettlement?    @relation(fields: [settlementId], references: [id], onDelete: Restrict)
   events     ResellerEarningEvent[]
 
   @@index([resellerId, status])
@@ -939,6 +959,7 @@ model ResellerSettlement {
   @@index([bankAccountId])
   @@map("reseller_settlements")
 }
+
 model Invoice {
   id       String   @id @default(cuid())
   seq      Int      @unique @default(autoincrement())
