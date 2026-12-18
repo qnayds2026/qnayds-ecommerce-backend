@@ -115,4 +115,6 @@ router.get(
   controller.getCustomerOrder
 );
 
+router.use(require("./orderContact.routes"));
+
 module.exports = router;
