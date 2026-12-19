@@ -540,16 +540,24 @@ async function listAdminReturns(query) {
   ...(query.escalatedOnly ? { escalatedAt: { not: null } } : {}),
 };
 
-  const [items, total] = await Promise.all([
+  const [rows, total] = await Promise.all([
     prisma.returnRequest.findMany({
       where,
-      include: { items: true },
+      include: {
+        items: true,
+        payment: { select: { method: true } },
+      },
       orderBy: { createdAt: "desc" },
       skip: (query.page - 1) * query.limit,
       take: query.limit,
     }),
     prisma.returnRequest.count({ where }),
   ]);
+
+  const items = rows.map((r) => ({
+    ...r,
+    paymentMethod: r.payment?.method ?? null,
+  }));
 
   return { items, total, page: query.page, limit: query.limit };
 }

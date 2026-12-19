@@ -557,6 +557,15 @@ async function getCustomerOrderById(user, orderId) {
       orderStatusHistories: {
         orderBy: { createdAt: "desc" },
       },
+      payments: {
+        select: {
+          id: true,
+          method: true,
+          status: true,
+          amount: true,
+        },
+        orderBy: { createdAt: "desc" },
+      },
     },
   });
 
