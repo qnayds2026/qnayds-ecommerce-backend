@@ -18,6 +18,84 @@ function buildWhatsAppLink(phone, text) {
   return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : null;
 }
 
+function buildCallLink(phone) {
+  const n = toWhatsAppNumber(phone);
+  return n ? `tel:+${n}` : null;
+}
+
+const ORDER_ITEMS_WHATSAPP_SELECT = {
+  productName: true,
+  variantName: true,
+  quantity: true,
+  variant: {
+    select: {
+      product: {
+        select: {
+          images: {
+            select: { url: true },
+            orderBy: { sortOrder: "asc" },
+            take: 1,
+          },
+        },
+      },
+    },
+  },
+};
+
+function formatOrderItemLine(item) {
+  const variant = item.variantName ? ` (${item.variantName})` : "";
+  return `${item.productName}${variant} x${item.quantity}`;
+}
+
+function getOrderItemImageUrl(item) {
+  return item?.variant?.product?.images?.[0]?.url || null;
+}
+
+function buildOrderWhatsAppMessage({
+  greeting = "Hello,",
+  orderNumber,
+  customerName,
+  items = [],
+} = {}) {
+  const lines = [greeting];
+  if (orderNumber) lines.push(`Order ID: ${orderNumber}`);
+  if (customerName) lines.push(`Customer: ${customerName}`);
+
+  const list = Array.isArray(items) ? items.filter((i) => i?.productName) : [];
+  if (list.length === 1) {
+    lines.push(`Product: ${formatOrderItemLine(list[0])}`);
+  } else if (list.length > 1) {
+    const shown = list.slice(0, 3);
+    lines.push("Products:");
+    for (const item of shown) {
+      lines.push(`- ${formatOrderItemLine(item)}`);
+    }
+    if (list.length > 3) {
+      lines.push(`+${list.length - 3} more item(s)`);
+    }
+  }
+
+  // WhatsApp wa.me links support text only, so include public product image URL(s).
+  const photoUrls = [];
+  for (const item of list) {
+    const url = getOrderItemImageUrl(item);
+    if (url && !photoUrls.includes(url)) {
+      photoUrls.push(url);
+      if (photoUrls.length >= 3) break;
+    }
+  }
+  if (photoUrls.length === 1) {
+    lines.push(`Photo: ${photoUrls[0]}`);
+  } else if (photoUrls.length > 1) {
+    lines.push("Photos:");
+    for (const url of photoUrls) {
+      lines.push(url);
+    }
+  }
+
+  return lines.join("\n");
+}
+
 // ---------- ownership helpers ----------
 
 // Seller: the seller order must belong to THIS seller.
@@ -64,17 +142,23 @@ async function getCustomerContact(user, sellerOrderId) {
     customerVerificationStatus: true,
     customerVerifiedAt: true,
     customerVerificationNote: true,
+    items: { select: ORDER_ITEMS_WHATSAPP_SELECT },
     order: {
       select: { orderNumber: true, deliveryName: true, deliveryPhone: true },
     },
   });
 
-  const text = `Hello ${so.order.deliveryName}, this is regarding your order ${so.order.orderNumber}.`;
+  const text = buildOrderWhatsAppMessage({
+    greeting: so.order.deliveryName ? `Hello ${so.order.deliveryName},` : "Hello,",
+    orderNumber: so.order.orderNumber,
+    items: so.items,
+  });
 
   return {
     sellerOrderId: so.id,
     customerName: so.order.deliveryName,
     phone: so.order.deliveryPhone,
+    callLink: buildCallLink(so.order.deliveryPhone),
     whatsappLink: buildWhatsAppLink(so.order.deliveryPhone, text),
     verification: verificationView(so),
   };
@@ -108,24 +192,38 @@ async function setCustomerVerification(user, sellerOrderId, { status, note }) {
 async function getResellerContactForSeller(user, sellerOrderId) {
   const so = await findOwnSellerOrder(user, sellerOrderId, {
     id: true,
+    items: { select: ORDER_ITEMS_WHATSAPP_SELECT },
     order: {
       select: {
         orderNumber: true,
-        reseller: { select: { phone: true } },
+        deliveryName: true,
+        reseller: { select: { displayName: true, phone: true } },
       },
     },
   });
 
   const reseller = so.order.reseller;
   if (!reseller) {
-    return { sellerOrderId: so.id, hasReseller: false, phone: null, whatsappLink: null };
+    return {
+      sellerOrderId: so.id,
+      hasReseller: false,
+      phone: null,
+      callLink: null,
+      whatsappLink: null,
+    };
   }
 
-  const text = `Hello, this is regarding order ${so.order.orderNumber}.`;
+  const text = buildOrderWhatsAppMessage({
+    greeting: reseller.displayName ? `Hello ${reseller.displayName},` : "Hello,",
+    orderNumber: so.order.orderNumber,
+    customerName: so.order.deliveryName,
+    items: so.items,
+  });
   return {
     sellerOrderId: so.id,
     hasReseller: true,
     phone: reseller.phone,
+    callLink: buildCallLink(reseller.phone),
     whatsappLink: buildWhatsAppLink(reseller.phone, text),
   };
 }
@@ -138,13 +236,19 @@ async function getCustomerContactForReseller(user, orderId) {
     orderNumber: true,
     deliveryName: true,
     deliveryPhone: true,
+    orderItems: { select: ORDER_ITEMS_WHATSAPP_SELECT },
   });
 
-  const text = `Hello ${order.deliveryName}, this is regarding your order ${order.orderNumber}.`;
+  const text = buildOrderWhatsAppMessage({
+    greeting: order.deliveryName ? `Hello ${order.deliveryName},` : "Hello,",
+    orderNumber: order.orderNumber,
+    items: order.orderItems,
+  });
   return {
     orderId: order.id,
     customerName: order.deliveryName,
     phone: order.deliveryPhone,
+    callLink: buildCallLink(order.deliveryPhone),
     whatsappLink: buildWhatsAppLink(order.deliveryPhone, text),
   };
 }
@@ -155,25 +259,35 @@ async function getSellerContactsForReseller(user, orderId) {
   const order = await findOwnResellerOrder(user, orderId, {
     id: true,
     orderNumber: true,
+    deliveryName: true,
   });
 
   const sellerOrders = await prisma.sellerOrder.findMany({
     where: { orderId: order.id },
     select: {
       id: true,
+      items: { select: ORDER_ITEMS_WHATSAPP_SELECT },
       seller: { select: { shopName: true, contactPhone: true } },
     },
   });
 
-  const text = `Hello, this is regarding order ${order.orderNumber}.`;
   return {
     orderId: order.id,
-    sellers: sellerOrders.map((so) => ({
-      sellerOrderId: so.id,
-      shopName: so.seller.shopName,
-      phone: so.seller.contactPhone,
-      whatsappLink: buildWhatsAppLink(so.seller.contactPhone, text),
-    })),
+    sellers: sellerOrders.map((so) => {
+      const text = buildOrderWhatsAppMessage({
+        greeting: so.seller.shopName ? `Hello ${so.seller.shopName},` : "Hello,",
+        orderNumber: order.orderNumber,
+        customerName: order.deliveryName,
+        items: so.items,
+      });
+      return {
+        sellerOrderId: so.id,
+        shopName: so.seller.shopName,
+        phone: so.seller.contactPhone,
+        callLink: buildCallLink(so.seller.contactPhone),
+        whatsappLink: buildWhatsAppLink(so.seller.contactPhone, text),
+      };
+    }),
   };
 }
 

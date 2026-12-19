@@ -24,7 +24,7 @@ const contactPhoneBody = z.object({
 // ---------------- SELLER ----------------
 // :orderId here is the SELLER ORDER id (same as /seller/orders/:orderId)
 
-// Seller -> customer: phone + WhatsApp link (does not verify anything)
+// Seller -> customer: phone + call link + WhatsApp link (does not verify anything)
 router.get(
   "/seller/orders/:orderId/customer-contact",
   authenticate,
