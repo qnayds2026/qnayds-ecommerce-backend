@@ -18,6 +18,11 @@ function buildWhatsAppLink(phone, text) {
   return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : null;
 }
 
+function buildCallLink(phone) {
+  const n = toWhatsAppNumber(phone);
+  return n ? `tel:+${n}` : null;
+}
+
 // ---------- ownership helpers ----------
 
 // Seller: the seller order must belong to THIS seller.
@@ -75,6 +80,7 @@ async function getCustomerContact(user, sellerOrderId) {
     sellerOrderId: so.id,
     customerName: so.order.deliveryName,
     phone: so.order.deliveryPhone,
+    callLink: buildCallLink(so.order.deliveryPhone),
     whatsappLink: buildWhatsAppLink(so.order.deliveryPhone, text),
     verification: verificationView(so),
   };
@@ -118,7 +124,13 @@ async function getResellerContactForSeller(user, sellerOrderId) {
 
   const reseller = so.order.reseller;
   if (!reseller) {
-    return { sellerOrderId: so.id, hasReseller: false, phone: null, whatsappLink: null };
+    return {
+      sellerOrderId: so.id,
+      hasReseller: false,
+      phone: null,
+      callLink: null,
+      whatsappLink: null,
+    };
   }
 
   const text = `Hello, this is regarding order ${so.order.orderNumber}.`;
@@ -126,6 +138,7 @@ async function getResellerContactForSeller(user, sellerOrderId) {
     sellerOrderId: so.id,
     hasReseller: true,
     phone: reseller.phone,
+    callLink: buildCallLink(reseller.phone),
     whatsappLink: buildWhatsAppLink(reseller.phone, text),
   };
 }
@@ -145,6 +158,7 @@ async function getCustomerContactForReseller(user, orderId) {
     orderId: order.id,
     customerName: order.deliveryName,
     phone: order.deliveryPhone,
+    callLink: buildCallLink(order.deliveryPhone),
     whatsappLink: buildWhatsAppLink(order.deliveryPhone, text),
   };
 }
@@ -172,6 +186,7 @@ async function getSellerContactsForReseller(user, orderId) {
       sellerOrderId: so.id,
       shopName: so.seller.shopName,
       phone: so.seller.contactPhone,
+      callLink: buildCallLink(so.seller.contactPhone),
       whatsappLink: buildWhatsAppLink(so.seller.contactPhone, text),
     })),
   };
