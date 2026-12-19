@@ -153,7 +153,23 @@ async function listSellerOrders(user, page = 1, limit = 10) {
       },
       include: {
         order: true,
-        items: true,
+        items: {
+          include: {
+            variant: {
+              select: {
+                product: {
+                  select: {
+                    images: {
+                      select: { url: true },
+                      orderBy: { sortOrder: "asc" },
+                      take: 1,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
         shipment: true,
         statusHistory: {
           orderBy: {
