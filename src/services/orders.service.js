@@ -1196,6 +1196,9 @@ async function cancelCustomerOrder(user, orderId, body) {
     const quantitiesByVariant = new Map();
 
     for (const item of activeOrderItems) {
+      // Skip items whose variant was permanently deleted by admin.
+      if (!item.variantId) continue;
+
       const currentQuantity =
         quantitiesByVariant.get(item.variantId) || 0;
 

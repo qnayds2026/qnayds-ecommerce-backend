@@ -46,6 +46,7 @@ function safeBankAccount(account) {
     accountLast4: account.accountLast4,
     ifsc: account.ifsc,
     bankName: account.bankName,
+    upiId: account.upiId,
     verificationStatus: account.verificationStatus,
     verifiedAt: account.verifiedAt,
     rejectionReason: account.rejectionReason,
@@ -76,6 +77,7 @@ async function createBankAccount(user, body) {
         accountLast4: body.accountNumber.slice(-4),
         ifsc: body.ifsc,
         bankName: body.bankName || null,
+        upiId: body.upiId || null,
         isPrimary: !existing,
       },
     });
@@ -139,6 +141,10 @@ async function updateBankAccount(user, id, body) {
 
     if (body.bankName !== undefined) {
       data.bankName = body.bankName;
+    }
+
+    if (body.upiId !== undefined) {
+      data.upiId = body.upiId;
     }
 
     if (body.accountNumber !== undefined) {

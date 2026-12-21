@@ -160,6 +160,16 @@ async function listResellerBankAccounts(req, res) {
   });
 }
 
+async function deleteProduct(req, res) {
+  const data = await adminService.deleteAdminProduct(req.validated.params.id);
+
+  return res.status(200).json({
+    success: true,
+    message: "Product deleted permanently",
+    data,
+  });
+}
+
 async function verifyResellerBankAccount(req, res) {
   const data = await adminService.verifyResellerBankAccount(
     req.user,
@@ -179,6 +189,7 @@ module.exports = {
   listCustomers: asyncHandler(listCustomers),
   listProducts: asyncHandler(listProducts),
   updateProductStatus: asyncHandler(updateProductStatus),
+  deleteProduct: asyncHandler(deleteProduct),
   listOrders: asyncHandler(listOrders),
   getOrderDetails: asyncHandler(getOrderDetails),
   updateCustomerStatus: asyncHandler(updateCustomerStatus),
