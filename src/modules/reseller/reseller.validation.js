@@ -44,6 +44,11 @@ const createShareBody = z.strictObject({
     .trim()
     .min(1, { message: "Product id is required" })
     .max(64, { message: "Invalid product id" }),
+  margin: z.coerce
+    .string()
+    .trim()
+    .regex(/^\d+(\.\d{1,2})?$/, { message: "Margin must be a non-negative number with up to 2 decimals" })
+    .optional(),
 });
 
 const quoteBody = z.strictObject({
