@@ -1,6 +1,16 @@
 const resellerService = require("./reseller.service");
 const resellerOrdersService = require("./reseller.orders.service");
 const earningsService = require("./reseller.earnings.service");
+
+const resolveShare = async (req, res, next) => {
+  try {
+    const data = await resellerService.resolveShare(req.params.code);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const createProfile = async (req, res, next) => {
   try {
     const data = await resellerService.createProfile(req.user, req.validated.body);
@@ -150,6 +160,7 @@ const requestSettlement = async (req, res, next) => {
 };
 
 module.exports = {
+  resolveShare,
   createProfile,
   getProfile,
   updateProfile,

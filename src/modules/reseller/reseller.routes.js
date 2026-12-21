@@ -8,6 +8,13 @@ const controller = require("./reseller.controller");
 const validation = require("./reseller.validation");
 
 
+// ── Public: resolve a share code (no auth required) ──────────────────────
+// Returns basic product info + share code for the product page to display.
+router.get(
+  "/shares/resolve/:code",
+  controller.resolveShare
+);
+
 // A customer applies to become a reseller. Status starts as PENDING.
 router.post(
   "/profile",

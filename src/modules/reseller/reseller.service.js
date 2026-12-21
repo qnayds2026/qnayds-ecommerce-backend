@@ -17,6 +17,7 @@ const shareSelect = {
   id: true,
   code: true,
   productId: true,
+  margin: true,
   isActive: true,
   createdAt: true,
   product: { select: { name: true, slug: true } },
@@ -39,7 +40,8 @@ function generateShareCode() {
   return crypto.randomBytes(5).toString("hex");
 }
 
-// Only an approved reseller may browse products or create share links.
+// Resellers can access all features immediately after creating a profile.
+// Only suspended/rejected accounts are blocked.
 async function getApprovedReseller(user) {
   const profile = await prisma.resellerProfile.findUnique({
     where: { userId: user.id },
@@ -50,18 +52,45 @@ async function getApprovedReseller(user) {
       "You do not have a reseller profile. Apply to become a reseller first."
     );
   }
-  if (profile.status === "PENDING") {
-    throw ApiError.forbidden(
-      "Your reseller application is pending approval. You cannot place reselling orders yet."
-    );
-  }
   if (profile.status === "SUSPENDED") {
     throw ApiError.forbidden("Your reseller account has been suspended.");
   }
-  if (profile.status !== "APPROVED") {
+  if (profile.status === "REJECTED") {
     throw ApiError.forbidden("Your reseller account is not approved.");
   }
   return profile;
+}
+
+async function resolveShare(code) {
+  const share = await prisma.resellerProductShare.findFirst({
+    where: { code, isActive: true },
+    select: {
+      id: true,
+      code: true,
+      margin: true,
+      reseller: { select: { displayName: true } },
+      product: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          brand: true,
+          images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true, altText: true } },
+          variants: {
+            where: { isActive: true },
+            orderBy: { price: "asc" },
+            select: { id: true, name: true, price: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!share) {
+    throw ApiError.notFound("Share link not found or inactive");
+  }
+
+  return share;
 }
 
 async function createProfile(user, body) {
@@ -173,6 +202,8 @@ async function createShare(user, body) {
     throw ApiError.notFound("Product not found or not available for reselling");
   }
 
+  const margin = body.margin != null ? new (require("@prisma/client").Prisma.Decimal)(body.margin) : null;
+
   const key = {
     resellerId_productId: { resellerId: reseller.id, productId: product.id },
   };
@@ -182,12 +213,10 @@ async function createShare(user, body) {
     select: shareSelect,
   });
   if (existing) {
-    if (existing.isActive) {
-      return { share: existing, created: false };
-    }
+    // Always update margin when re-sharing
     const share = await prisma.resellerProductShare.update({
       where: key,
-      data: { isActive: true },
+      data: { isActive: true, ...(margin !== null ? { margin } : {}) },
       select: shareSelect,
     });
     return { share, created: false };
@@ -199,6 +228,7 @@ async function createShare(user, body) {
         resellerId: reseller.id,
         productId: product.id,
         code: generateShareCode(),
+        margin,
       },
       select: shareSelect,
     });
@@ -312,6 +342,7 @@ module.exports = {
   createShare,
   listShares,
   quoteMargin,
+  resolveShare,
   getApprovedReseller,
   getShippingCharge,
   getMaxMarginPercent,

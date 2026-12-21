@@ -877,6 +877,7 @@ model ResellerProductShare {
   resellerId String
   productId  String
   code       String   @unique
+  margin     Decimal? @db.Decimal(12, 2)
   isActive   Boolean  @default(true)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
