@@ -149,10 +149,10 @@ model SellerProfile {
 }
 
 model OrderItem {
-  id            String @id @default(cuid())
+  id            String  @id @default(cuid())
   orderId       String
   sellerOrderId String
-  variantId     String
+  variantId     String?
 
   productName       String
   variantName       String?
@@ -167,7 +167,7 @@ model OrderItem {
 
   order           Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
   sellerOrder     SellerOrder      @relation(fields: [sellerOrderId], references: [id], onDelete: Restrict)
-  variant         ProductVariant   @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  variant         ProductVariant?  @relation(fields: [variantId], references: [id], onDelete: SetNull)
   returnItems     ReturnItem[]
   resellerEarning ResellerEarning?
 
@@ -325,7 +325,7 @@ model Order {
   orderStatusHistories OrderStatusHistory[]
   payments             Payment[]
   reseller             ResellerProfile?      @relation(fields: [resellerId], references: [id], onDelete: Restrict)
-  resellerShare        ResellerProductShare? @relation(fields: [resellerShareId], references: [id], onDelete: Restrict)
+  resellerShare        ResellerProductShare? @relation(fields: [resellerShareId], references: [id], onDelete: SetNull)
   resellerEarnings     ResellerEarning[]
   invoice              Invoice?
   returnRequests       ReturnRequest[]
@@ -856,6 +856,7 @@ model ResellerBankAccount {
   accountLast4           String
   ifsc                   String
   bankName               String?
+  upiId                  String?
   verificationStatus     BankVerificationStatus @default(PENDING)
   verifiedAt             DateTime?
   verifiedById           String?

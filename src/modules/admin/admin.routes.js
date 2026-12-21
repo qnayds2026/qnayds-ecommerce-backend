@@ -144,6 +144,19 @@ router.patch(
   adminController.updateProductStatus
 );
 
+// Admin permanent product delete (ADMIN only; blocked if product has orders)
+router.delete(
+  "/products/:id",
+  authenticate,
+  authorize("ADMIN"),
+  validate({
+    params: require("zod").z.object({
+      id: require("zod").z.string().trim().min(1, "Product ID is required"),
+    }),
+  }),
+  adminController.deleteProduct
+);
+
 // Admin order management
 router.get(
   "/orders",

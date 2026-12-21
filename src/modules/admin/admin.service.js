@@ -922,6 +922,7 @@ async function listResellerBankAccounts(query = {}) {
         accountLast4: true,
         ifsc: true,
         bankName: true,
+        upiId: true,
         verificationStatus: true,
         verifiedAt: true,
         verifiedById: true,
@@ -1015,6 +1016,7 @@ async function verifyResellerBankAccount(admin, id, data) {
       accountLast4: true,
       ifsc: true,
       bankName: true,
+      upiId: true,
       verificationStatus: true,
       verifiedAt: true,
       verifiedById: true,
@@ -1026,6 +1028,81 @@ async function verifyResellerBankAccount(admin, id, data) {
 }
 
 
+async function deleteAdminProduct(productId) {
+  return prisma.$transaction(async (tx) => {
+    const product = await tx.product.findUnique({
+      where: { id: productId },
+      select: {
+        id: true,
+        name: true,
+        variants: { select: { id: true } },
+        resellerShares: { select: { id: true } },
+      },
+    });
+
+    if (!product) {
+      throw ApiError.notFound("Product not found");
+    }
+
+    const variantIds = product.variants.map((v) => v.id);
+    const shareIds = product.resellerShares.map((s) => s.id);
+    let detachedOrderItems = 0;
+    let detachedResellerOrders = 0;
+
+    // Detach existing order snapshots (order history/invoices remain intact).
+    if (variantIds.length > 0) {
+      const updatedItems = await tx.orderItem.updateMany({
+        where: { variantId: { in: variantIds } },
+        data: { variantId: null },
+      });
+      detachedOrderItems = updatedItems.count || 0;
+
+      await tx.cartItem.deleteMany({
+        where: { variantId: { in: variantIds } },
+      });
+      await tx.inventory.deleteMany({
+        where: { variantId: { in: variantIds } },
+      });
+      await tx.productVariant.deleteMany({
+        where: { id: { in: variantIds } },
+      });
+    }
+
+    await tx.wishlistItem.deleteMany({
+      where: { productId },
+    });
+
+    if (shareIds.length > 0) {
+      const updatedOrders = await tx.order.updateMany({
+        where: { resellerShareId: { in: shareIds } },
+        data: { resellerShareId: null },
+      });
+      detachedResellerOrders = updatedOrders.count || 0;
+
+      await tx.resellerProductShare.deleteMany({
+        where: { id: { in: shareIds } },
+      });
+    }
+
+    await tx.productImage.deleteMany({
+      where: { productId },
+    });
+
+    // Review and ProductStatusHistory cascade automatically.
+    await tx.product.delete({
+      where: { id: productId },
+    });
+
+    return {
+      id: product.id,
+      name: product.name,
+      deleted: true,
+      detachedOrderItems,
+      detachedResellerOrders,
+    };
+  });
+}
+
 module.exports = {
   getDashboardSummary,
   listCustomers,
@@ -1033,6 +1110,7 @@ module.exports = {
   listAdminOrders,
   getAdminOrderDetails,
   updateProductStatus,
+  deleteAdminProduct,
   updateCustomerStatus,
   getSalesReport,
   listAdminShipments,
