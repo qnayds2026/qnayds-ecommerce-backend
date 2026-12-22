@@ -13,7 +13,7 @@ router.get(
   "/seller/orders",
   authenticate,
   authorize("SELLER"),
-  validate({ query: validation.paginationQuery }),
+  validate({ query: validation.sellerListOrdersQuery }),
   controller.listSellerOrders
 );
 
