@@ -137,7 +137,23 @@ async function notifyOrderCancelled(order) {
 }
 
 // Seller-inte swantham orders maathram list cheyyuka
-async function listSellerOrders(user, page = 1, limit = 10) {
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function buildIstDateRange(fromDate, toDate) {
+  const createdAt = {};
+
+  if (fromDate && DATE_ONLY_REGEX.test(fromDate)) {
+    createdAt.gte = new Date(`${fromDate}T00:00:00.000+05:30`);
+  }
+
+  if (toDate && DATE_ONLY_REGEX.test(toDate)) {
+    createdAt.lte = new Date(`${toDate}T23:59:59.999+05:30`);
+  }
+
+  return Object.keys(createdAt).length > 0 ? createdAt : null;
+}
+
+async function listSellerOrders(user, page = 1, limit = 10, filters = {}) {
   const seller = await getSellerByUser(user.id);
 
   if (!seller) {
@@ -145,12 +161,18 @@ async function listSellerOrders(user, page = 1, limit = 10) {
   }
 
   const skip = (page - 1) * limit;
+  const where = {
+    sellerId: seller.id,
+  };
+
+  const createdAtRange = buildIstDateRange(filters.fromDate, filters.toDate);
+  if (createdAtRange) {
+    where.createdAt = createdAtRange;
+  }
 
   const [orders, total] = await Promise.all([
     prisma.sellerOrder.findMany({
-      where: {
-        sellerId: seller.id,
-      },
+      where,
       include: {
         order: true,
         items: {
@@ -185,9 +207,7 @@ async function listSellerOrders(user, page = 1, limit = 10) {
     }),
 
     prisma.sellerOrder.count({
-      where: {
-        sellerId: seller.id,
-      },
+      where,
     }),
   ]);
 

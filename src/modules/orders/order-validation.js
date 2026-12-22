@@ -30,6 +30,33 @@ const paginationQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
 
+const dateOnlyString = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be in YYYY-MM-DD format")
+  .refine((value) => {
+    const [year, month, day] = value.split("-").map(Number);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    return (
+      parsed.getUTCFullYear() === year &&
+      parsed.getUTCMonth() === month - 1 &&
+      parsed.getUTCDate() === day
+    );
+  }, "Enter a valid calendar date");
+
+const sellerListOrdersQuery = paginationQuery
+  .extend({
+    fromDate: dateOnlyString.optional(),
+    toDate: dateOnlyString.optional(),
+  })
+  .refine(
+    (data) => !(data.fromDate && data.toDate && data.fromDate > data.toDate),
+    {
+      message: "fromDate cannot be after toDate",
+      path: ["fromDate"],
+    }
+  );
+
 // Query for GET /orders/admin/all (ADMIN only).
 // Example: /orders/admin/all?page=1&limit=10&status=SHIPPED&search=QO-
 const adminListOrdersQuery = z.object({
@@ -46,6 +73,7 @@ module.exports = {
   createShipmentBody,
   cancelOrderBody,
   paginationQuery,
+  sellerListOrdersQuery,
   adminListOrdersQuery,
 
 };
