@@ -165,6 +165,10 @@ async function listSellerOrders(user, page = 1, limit = 10, filters = {}) {
     sellerId: seller.id,
   };
 
+  if (filters.status) {
+    where.status = filters.status;
+  }
+
   const createdAtRange = buildIstDateRange(filters.fromDate, filters.toDate);
   if (createdAtRange) {
     where.createdAt = createdAtRange;

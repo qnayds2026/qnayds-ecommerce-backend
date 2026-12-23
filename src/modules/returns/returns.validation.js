@@ -145,28 +145,52 @@ const failCodRefundBody = z
   })
   .strict();
 
+const dateOnlyString = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be in YYYY-MM-DD format")
+  .refine((value) => {
+    const [year, month, day] = value.split("-").map(Number);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    return (
+      parsed.getUTCFullYear() === year &&
+      parsed.getUTCMonth() === month - 1 &&
+      parsed.getUTCDate() === day
+    );
+  }, "Enter a valid calendar date");
+
 // List filters (my / seller / admin lists).
-const listReturnsQuery = z.object({
-  status: z
-    .enum([
-      "REQUESTED",
-      "APPROVED",
-      "REJECTED",
-      "CANCELLED",
-      "ITEM_RECEIVED",
-      "REFUND_INITIATED",
-      "REFUND_FAILED",
-      "REFUNDED",
-      "CLOSED",
-    ])
-    .optional(),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(50).default(10),
-  escalatedOnly: z
-    .enum(["true", "false"])
-    .optional()
-    .transform((value) => value === "true"),
-});
+const listReturnsQuery = z
+  .object({
+    status: z
+      .enum([
+        "REQUESTED",
+        "APPROVED",
+        "REJECTED",
+        "CANCELLED",
+        "ITEM_RECEIVED",
+        "REFUND_INITIATED",
+        "REFUND_FAILED",
+        "REFUNDED",
+        "CLOSED",
+      ])
+      .optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(10),
+    escalatedOnly: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((value) => value === "true"),
+    fromDate: dateOnlyString.optional(),
+    toDate: dateOnlyString.optional(),
+  })
+  .refine(
+    (data) => !(data.fromDate && data.toDate && data.fromDate > data.toDate),
+    {
+      message: "fromDate cannot be after toDate",
+      path: ["fromDate"],
+    }
+  );
 // Customer adds the courier details of the parcel being sent back.
 const shipmentBody = z
   .object({

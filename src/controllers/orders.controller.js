@@ -3,9 +3,10 @@ const service = require("../services/orders.service");
 const shippingService = require("../services/shipping.service");
 
 const listSellerOrders = asyncHandler(async (req, res) => {
-  const { page, limit, fromDate, toDate } = req.validated.query;
+  const { page, limit, status, fromDate, toDate } = req.validated.query;
 
   const data = await service.listSellerOrders(req.user, page, limit, {
+    status,
     fromDate,
     toDate,
   });
