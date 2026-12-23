@@ -166,6 +166,8 @@ const listReturnsQuery = z.object({
     .enum(["true", "false"])
     .optional()
     .transform((value) => value === "true"),
+  fromDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
+  toDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
 });
 // Customer adds the courier details of the parcel being sent back.
 const shipmentBody = z

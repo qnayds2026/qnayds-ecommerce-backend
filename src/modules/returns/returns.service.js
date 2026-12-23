@@ -538,6 +538,12 @@ async function listAdminReturns(query) {
   const where = {
   ...(query.status ? { status: query.status } : {}),
   ...(query.escalatedOnly ? { escalatedAt: { not: null } } : {}),
+  ...((query.fromDate || query.toDate) ? {
+    createdAt: {
+      ...(query.fromDate && { gte: new Date(`${query.fromDate}T00:00:00.000Z`) }),
+      ...(query.toDate && { lte: new Date(`${query.toDate}T23:59:59.999Z`) }),
+    },
+  } : {}),
 };
 
   const [rows, total] = await Promise.all([

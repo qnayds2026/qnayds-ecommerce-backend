@@ -39,7 +39,7 @@ const LOW_STOCK_LIMIT = 5;
 
 // Admin: list inventory of all variants with product and seller names.
 // Related data is loaded with separate queries (no relation names needed).
-async function adminListInventory({ page = 1, limit = 10, search, lowStock }) {
+async function adminListInventory({ page = 1, limit = 10, search, lowStock, fromDate, toDate }) {
   const skip = (page - 1) * limit;
 
   let variantFilterIds;
@@ -64,7 +64,17 @@ async function adminListInventory({ page = 1, limit = 10, search, lowStock }) {
     variantFilterIds = [...new Set([...variants, ...byProduct].map((v) => v.id))];
   }
 
-  const where = variantFilterIds ? { variantId: { in: variantFilterIds } } : {};
+  const dateFilter = (fromDate || toDate) ? {
+    updatedAt: {
+      ...(fromDate && { gte: new Date(`${fromDate}T00:00:00.000Z`) }),
+      ...(toDate && { lte: new Date(`${toDate}T23:59:59.999Z`) }),
+    },
+  } : {};
+
+  const where = {
+    ...(variantFilterIds ? { variantId: { in: variantFilterIds } } : {}),
+    ...dateFilter,
+  };
 
   // Low stock: sellable (available - reserved) <= LOW_STOCK_LIMIT
   let items;
