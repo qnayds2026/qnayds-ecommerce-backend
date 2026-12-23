@@ -46,6 +46,7 @@ const dateOnlyString = z
 
 const sellerListOrdersQuery = paginationQuery
   .extend({
+    status: z.enum(ORDER_STATUS_VALUES).optional(),
     fromDate: dateOnlyString.optional(),
     toDate: dateOnlyString.optional(),
   })
