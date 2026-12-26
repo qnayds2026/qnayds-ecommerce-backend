@@ -16,6 +16,7 @@ const createProductBody = z.object({
   name: z.string().trim().min(2).max(200),
   slug: slug.optional(),
   description: z.string().trim().max(5000).optional(),
+  sellerNote: z.string().trim().max(1000).nullable().optional(),
   brand: z.string().trim().max(100).optional(),
   isResellable: z.boolean().default(true),
 });
@@ -26,6 +27,7 @@ const updateProductBody = z
     name: z.string().trim().min(2).max(200),
     slug,
     description: z.string().trim().max(5000),
+    sellerNote: z.string().trim().max(1000).nullable(),
     brand: z.string().trim().max(100),
     status: z.enum(["ACTIVE", "DRAFT", "ARCHIVED"]),
     isResellable: z.boolean(),
