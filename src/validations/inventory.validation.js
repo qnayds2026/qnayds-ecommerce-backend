@@ -21,6 +21,8 @@ const adminListInventoryQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(10),
   search: z.string().trim().max(100).optional(),
   lowStock: z.enum(["true", "false"]).optional(),
+  fromDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
+  toDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
 });
 
 module.exports = { idParam, updateInventoryBody, adminListInventoryQuery };

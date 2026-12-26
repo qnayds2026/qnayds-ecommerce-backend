@@ -32,10 +32,16 @@ const listUsers = async (query) => {
   // Convert here too, so it works even if validation does not replace req.query
   const page = Math.max(parseInt(query.page, 10) || 1, 1);
   const limit = Math.min(Math.max(parseInt(query.limit, 10) || 10, 1), 100);
-  const { role, search } = query;
+  const { role, search, fromDate, toDate } = query;
 
   const where = {};
   if (role) where.role = role;
+  if (fromDate || toDate) {
+    where.createdAt = {
+      ...(fromDate && { gte: new Date(`${fromDate}T00:00:00.000Z`) }),
+      ...(toDate && { lte: new Date(`${toDate}T23:59:59.999Z`) }),
+    };
+  }
   if (search) {
     where.OR = [
       { name: { contains: search, mode: "insensitive" } },

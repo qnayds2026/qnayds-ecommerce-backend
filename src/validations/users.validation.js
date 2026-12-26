@@ -20,6 +20,8 @@ const listUsersQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(10),
   role: z.enum(["CUSTOMER", "SELLER", "ADMIN"]).optional(),
   search: z.string().trim().max(100).optional(),
+  fromDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
+  toDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
 });
 
 module.exports = {

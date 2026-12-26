@@ -111,24 +111,20 @@ async function getDashboardSummary(query = {}) {
 }
 
 async function listCustomers(query) {
-  const { page, limit, search } = query;
+  const { page, limit, search, fromDate, toDate } = query;
 
   const where = {
     role: "CUSTOMER",
+    ...((fromDate || toDate) && {
+      createdAt: {
+        ...(fromDate && { gte: new Date(`${fromDate}T00:00:00.000Z`) }),
+        ...(toDate && { lte: new Date(`${toDate}T23:59:59.999Z`) }),
+      },
+    }),
     ...(search && {
       OR: [
-        {
-          name: {
-            contains: search,
-            mode: "insensitive",
-          },
-        },
-        {
-          email: {
-            contains: search,
-            mode: "insensitive",
-          },
-        },
+        { name: { contains: search, mode: "insensitive" } },
+        { email: { contains: search, mode: "insensitive" } },
       ],
     }),
   };
@@ -336,7 +332,7 @@ async function getAdminOrderDetails(orderId) {
 }
 
 async function listAdminProducts(query) {
-  const { page, limit, status, categoryId, sellerId, search } = query;
+  const { page, limit, status, categoryId, sellerId, search, fromDate, toDate } = query;
 
   const where = {
     ...(status && { status }),
@@ -348,6 +344,12 @@ async function listAdminProducts(query) {
         { description: { contains: search, mode: "insensitive" } },
         { brand: { contains: search, mode: "insensitive" } },
       ],
+    }),
+    ...((fromDate || toDate) && {
+      createdAt: {
+        ...(fromDate && { gte: new Date(`${fromDate}T00:00:00.000Z`) }),
+        ...(toDate && { lte: new Date(`${toDate}T23:59:59.999Z`) }),
+      },
     }),
   };
 
@@ -602,6 +604,12 @@ async function listAdminShipments(query = {}) {
 
   const where = {
     ...(query.status ? { status: query.status } : {}),
+    ...((query.fromDate || query.toDate) ? {
+      createdAt: {
+        ...(query.fromDate && { gte: new Date(`${query.fromDate}T00:00:00.000Z`) }),
+        ...(query.toDate && { lte: new Date(`${query.toDate}T23:59:59.999Z`) }),
+      },
+    } : {}),
     ...(query.search
       ? {
           OR: [

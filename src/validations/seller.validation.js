@@ -77,6 +77,8 @@ const listSellerQuery = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
   status: z.enum(["PENDING", "APPROVED", "REJECTED", "SUSPENDED"]).optional(),
   search: z.string().trim().max(100).optional(),
+  fromDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
+  toDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
 });
 
 // Backward-compatible status-only query

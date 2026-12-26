@@ -67,10 +67,16 @@ async function getMySellerProfile(userId) {
 
 // Admin: list, search, filter and paginate sellers
 async function listSellerProfiles(query) {
-  const { page, limit, status, search } = query;
+  const { page, limit, status, search, fromDate, toDate } = query;
 
   const where = {
     ...(status && { status }),
+    ...((fromDate || toDate) && {
+      createdAt: {
+        ...(fromDate && { gte: new Date(`${fromDate}T00:00:00.000Z`) }),
+        ...(toDate && { lte: new Date(`${toDate}T23:59:59.999Z`) }),
+      },
+    }),
     ...(search && {
       OR: [
         { shopName: { contains: search, mode: "insensitive" } },
