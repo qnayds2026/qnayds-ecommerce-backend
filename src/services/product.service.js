@@ -47,7 +47,7 @@ async function listProducts({ page, limit, q, categoryId, brand }) {
     }),
   };
 
-  const [items, total] = await prisma.$transaction([
+  const [items, total] = await Promise.all([
     prisma.product.findMany({
       where,
       skip: (page - 1) * limit,
@@ -130,7 +130,7 @@ async function adminListProducts({ page, limit, status, q, categoryId }) {
     }),
   };
 
-  const [products, total] = await prisma.$transaction([
+  const [products, total] = await Promise.all([
     prisma.product.findMany({
       where,
       skip: (page - 1) * limit,

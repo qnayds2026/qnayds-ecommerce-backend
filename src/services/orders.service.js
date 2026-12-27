@@ -1092,7 +1092,7 @@ async function adminListOrders({ page = 1, limit = 10, status, search }) {
     ];
   }
 
-  const [orders, total] = await prisma.$transaction([
+  const [orders, total] = await Promise.all([
     prisma.order.findMany({
       where,
       select: {
