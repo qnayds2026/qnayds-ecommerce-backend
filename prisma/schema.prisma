@@ -204,6 +204,7 @@ model Product {
   name         String
   slug         String        @unique
   description  String?
+  sellerNote   String?
   brand        String?
   status       ProductStatus @default(DRAFT)
   isResellable Boolean       @default(false)

@@ -30,6 +30,14 @@ const archive = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
+const deletePermanent = asyncHandler(async (req, res) => {
+  const data = await service.deleteProductPermanently(
+    req.user,
+    req.validated.params.id
+  );
+  res.json({ success: true, message: "Product deleted permanently", data });
+});
+
 const listMine = asyncHandler(async (req, res) => {
   res.json({ success: true, data: await service.listMyProducts(req.user) });
 });
@@ -40,4 +48,4 @@ const adminList = asyncHandler(async (req, res) => {
   res.json({ success: true, data: items, pagination });
 });
 
-module.exports = { create, list, getOne, update, archive, listMine, adminList };
+module.exports = { create, list, getOne, update, archive, deletePermanent, listMine, adminList };

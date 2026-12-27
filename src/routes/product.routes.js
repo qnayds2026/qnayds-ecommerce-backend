@@ -27,6 +27,7 @@ router.patch(
   validate({ params: v.idParam, body: v.updateProductBody }),
   c.update
 );
+router.delete("/:id/permanent", authenticate, authorize("SELLER", "ADMIN"), validate({ params: v.idParam }), c.deletePermanent);
 router.delete("/:id", authenticate, authorize("SELLER", "ADMIN"), validate({ params: v.idParam }), c.archive);
 
 module.exports = router;
