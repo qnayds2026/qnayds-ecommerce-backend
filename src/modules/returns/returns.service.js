@@ -218,7 +218,7 @@ async function createReturn(user, body) {
           type: "NEW_RETURN_REQUEST",
           title: "New Return Request",
           message: "A customer has requested a return for order " + order.id + ".",
-          link: "/seller/returns/" + createdReturn.id,
+          link: "/seller/returns",
           dedupeKey: "return:" + createdReturn.id + ":new-request:" + seller.userId,
         });
       }
@@ -532,7 +532,7 @@ async function escalateRejectedReturn(user, returnId, reason) {
         type: "RETURN_ESCALATED",
         title: "Return Escalated for Admin Review",
         message: `Return ${result.returnNumber} has been escalated for admin review.`,
-        link: `/admin/returns/${result.id}`,
+        link: "/admin/returns",
         dedupeKey: `RETURN_ESCALATED:${result.id}:${admin.id}`,
       }))
     );

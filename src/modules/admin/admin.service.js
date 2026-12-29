@@ -215,7 +215,20 @@ async function listAdminOrders(query) {
     ...((startDate || endDate) && {
       createdAt: {
         ...(startDate && { gte: new Date(startDate) }),
-        ...(endDate && { lte: new Date(endDate) }),
+        ...(endDate && {
+          lte: (() => {
+            const d = new Date(endDate);
+            if (
+              d.getUTCHours() === 0 &&
+              d.getUTCMinutes() === 0 &&
+              d.getUTCSeconds() === 0 &&
+              d.getUTCMilliseconds() === 0
+            ) {
+              d.setUTCHours(23, 59, 59, 999);
+            }
+            return d;
+          })(),
+        }),
       },
     }),
   };

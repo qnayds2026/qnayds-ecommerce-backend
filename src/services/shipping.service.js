@@ -285,7 +285,12 @@ async function updateShipmentStatus(user, shipmentId, data) {
         events: {
           orderBy: { createdAt: "asc" },
         },
-        sellerOrder: true,
+        sellerOrder: {
+          include: {
+            order: true,
+            items: true,
+          },
+        },
       },
     });
 

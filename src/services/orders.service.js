@@ -178,7 +178,20 @@ async function listSellerOrders(user, page = 1, limit = 10, filters = {}) {
     prisma.sellerOrder.findMany({
       where,
       include: {
-        order: true,
+        order: {
+          include: {
+            payments: {
+              select: {
+                id: true,
+                method: true,
+                status: true,
+                amount: true,
+                createdAt: true,
+              },
+              orderBy: { createdAt: "asc" },
+            },
+          },
+        },
         items: {
           include: {
             variant: {
@@ -429,7 +442,27 @@ async function updateSellerOrderStatus(user, orderId, body) {
         id: sellerOrder.id,
       },
       include: {
-        order: true,
+        order: {
+          include: {
+            payments: {
+              select: {
+                id: true,
+                method: true,
+                status: true,
+                amount: true,
+                createdAt: true,
+              },
+              orderBy: { createdAt: "asc" },
+            },
+          },
+        },
+        items: true,
+        shipment: true,
+        statusHistory: {
+          orderBy: {
+            createdAt: "desc",
+          },
+        },
       },
     });
   });

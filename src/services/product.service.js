@@ -184,11 +184,13 @@ async function listMyProducts(user) {
   return prisma.product.findMany({
     where: { sellerId: seller.id },
     orderBy: { createdAt: "desc" },
-    take: 100,
     include: {
       images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] },
       category: { select: { id: true, name: true } },
-      variants: { select: { id: true, price: true, isActive: true }, take: 5 },
+      variants: {
+        orderBy: { createdAt: "asc" },
+        include: { inventory: true },
+      },
     },
   });
 }

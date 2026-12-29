@@ -78,7 +78,7 @@ async function markRefundFailed(returnId, message) {
         type: "REFUND_FAILED",
         title: "Refund failed",
         message: `Refund for return ${failedReturn.returnNumber} failed: ${message}`,
-        link: `/admin/returns/${failedReturn.id}`,
+        link: "/admin/returns",
         dedupeKey: `REFUND_FAILED:${failedReturn.id}:${admin.id}`,
       }))
     );
