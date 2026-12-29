@@ -85,7 +85,7 @@ async function adminListInventory({ page = 1, limit = 10, search, lowStock, from
     total = low.length;
     items = low.slice(skip, skip + limit);
   } else {
-    [items, total] = await prisma.$transaction([
+    [items, total] = await Promise.all([
       prisma.inventory.findMany({ where, orderBy: { updatedAt: "desc" }, skip, take: limit }),
       prisma.inventory.count({ where }),
     ]);
