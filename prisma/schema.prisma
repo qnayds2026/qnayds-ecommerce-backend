@@ -305,6 +305,7 @@ model Order {
   resellerMarginTotal Decimal? @db.Decimal(12, 2)
   resellerId          String?
   resellerShareId     String?
+  hiddenByAdminAt DateTime?
 
   // Delivery address snapshot
   deliveryName         String
@@ -349,6 +350,7 @@ model SellerOrder {
   customerVerifiedAt         DateTime?
   customerVerifiedById       String?
   customerVerificationNote   String?
+  hiddenBySellerAt DateTime?
 
   totalAmount Decimal @db.Decimal(12, 2)
 

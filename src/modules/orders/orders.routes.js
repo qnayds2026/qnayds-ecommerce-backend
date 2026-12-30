@@ -47,6 +47,28 @@ router.post(
   controller.createSellerShipment
 );
 
+const orderActions = require("./order-actions");
+const actionValidation = require("./order-actions.validation");
+
+router.post(
+  "/seller/orders/:orderId/reject",
+  authenticate,
+  authorize("SELLER"),
+  validate({
+    params: actionValidation.idParam,
+    body: actionValidation.rejectOrderBody,
+  }),
+  orderActions.sellerReject
+);
+
+router.delete(
+  "/seller/orders/:orderId",
+  authenticate,
+  authorize("SELLER"),
+  validate({ params: actionValidation.idParam }),
+  orderActions.sellerDelete
+);
+
 router.post(
   "/orders",
   authenticate,

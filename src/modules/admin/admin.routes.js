@@ -178,6 +178,36 @@ router.get(
   adminController.getOrderDetails
 );
 
+// Admin reject / delete order
+const orderActions = require("../orders/order-actions");
+const { idParam, rejectOrderBody } = require("../orders/order-actions.validation");
+
+router.post(
+  "/orders/:orderId/reject",
+  authenticate,
+  authorize("ADMIN"),
+  validate({ params: idParam, body: rejectOrderBody }),
+  orderActions.adminReject
+);
+
+router.delete(
+  "/orders/:orderId",
+  authenticate,
+  authorize("ADMIN"),
+  validate({ params: idParam }),
+  orderActions.adminDelete
+);
+
+router.post(
+  "/orders/:orderId/confirm",
+  authenticate,
+  authorize("ADMIN"),
+  validate({ params: idParam }),
+  orderActions.adminConfirm
+);
+
+router.use(require("./admin-order-actions.routes"));
+
 // Admin shipment management
 router.get(
   "/shipments",
