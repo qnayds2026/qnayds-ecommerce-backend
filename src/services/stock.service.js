@@ -6,6 +6,11 @@
 // status-guarded update succeeded, so one order can never move stock twice.
 const ApiError = require("../utils/ApiError");
 
+// A status change runs many small queries. The default limit of 5 seconds is too
+// short when the API and the database are far apart, so allow the same time as
+// order creation.
+const STATUS_TRANSACTION_OPTIONS = { maxWait: 10000, timeout: 20000 };
+
 function sumQuantitiesByVariant(items) {
   const quantities = new Map();
 
@@ -68,6 +73,7 @@ async function applyStockForOrderStatus(tx, sellerOrderId, status) {
 }
 
 module.exports = {
+  STATUS_TRANSACTION_OPTIONS,
   releaseReservedStock,
   deductDeliveredStock,
   applyStockForOrderStatus,

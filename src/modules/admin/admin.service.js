@@ -9,6 +9,7 @@ const {
 
 const {
   applyStockForOrderStatus,
+  STATUS_TRANSACTION_OPTIONS,
 } = require("../../services/stock.service");
 
 // Payment fields the admin needs (method, status, id for COD collect)
@@ -914,7 +915,7 @@ async function updateAdminShipmentStatus(
         },
       },
     });
-  });
+  }, STATUS_TRANSACTION_OPTIONS);
 }
 
 

@@ -8,6 +8,7 @@ const { SHIPPING_STATUS } = require("../modules/shipping/shipping-status");
 const {
   applyStockForOrderStatus,
   releaseReservedStock,
+  STATUS_TRANSACTION_OPTIONS,
 } = require("./stock.service");
 const { priceReselling } = require("../modules/checkout/checkout.pricing");
 const {
@@ -486,7 +487,7 @@ async function updateSellerOrderStatus(user, orderId, body) {
         order: true,
       },
     });
-  });
+  }, STATUS_TRANSACTION_OPTIONS);
 
   return updatedSellerOrder;
 }
@@ -1313,7 +1314,7 @@ async function cancelCustomerOrder(user, orderId, body) {
     });
 
     return updatedOrder;
-  });
+  }, STATUS_TRANSACTION_OPTIONS);
 
   // Send cancellation notifications after the DB transaction succeeds.
   await notifyOrderCancelled(cancelledOrder);

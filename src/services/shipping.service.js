@@ -9,7 +9,10 @@ const {
   SHIPPING_STATUS,
 } = require("../modules/shipping/shipping-status");
 
-const { applyStockForOrderStatus } = require("./stock.service");
+const {
+  applyStockForOrderStatus,
+  STATUS_TRANSACTION_OPTIONS,
+} = require("./stock.service");
 
 const {
   createManyNotifications,
@@ -304,7 +307,7 @@ async function updateShipmentStatus(user, shipmentId, data) {
       sellerOrderId: sellerOrder.id,
       orderDelivered: nextOrderStatus === "DELIVERED",
     };
-  });
+  }, STATUS_TRANSACTION_OPTIONS);
 
   // Notify customer when the shipment delivers the order.
   if (result.orderDelivered) {
