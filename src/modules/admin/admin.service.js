@@ -174,6 +174,7 @@ async function listAdminOrders(query) {
   } = query;
 
   const where = {
+    hiddenByAdminAt: null,
     ...(status && { status }),
     ...(customerId && { userId: customerId }),
 

@@ -69,7 +69,7 @@ async function createShipment(user, data) {
         status: SHIPPING_STATUS.READY_TO_SHIP,
         description: "Shipment created",
         source: "SELLER",
-        actorId: user.id,
+        actorId: user.actorId || user.id,
       },
     });
 

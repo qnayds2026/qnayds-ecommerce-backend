@@ -174,7 +174,7 @@ async function setCustomerVerification(user, sellerOrderId, { status, note }) {
       customerVerificationStatus: status,
       customerVerificationNote: note ?? null,
       customerVerifiedAt: status === "PENDING" ? null : new Date(),
-      customerVerifiedById: status === "PENDING" ? null : user.id,
+      customerVerifiedById: status === "PENDING" ? null : user.actorId || user.id,
     },
     select: {
       id: true,

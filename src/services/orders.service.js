@@ -163,6 +163,7 @@ async function listSellerOrders(user, page = 1, limit = 10, filters = {}) {
   const skip = (page - 1) * limit;
   const where = {
     sellerId: seller.id,
+    hiddenBySellerAt: null,
   };
 
   if (filters.status) {
@@ -426,7 +427,7 @@ async function updateSellerOrderStatus(user, orderId, body) {
         sellerOrderId: sellerOrder.id,
         oldStatus: sellerOrder.status,
         newStatus: body.status,
-        changedBy: user.id,
+        changedBy: user.actorId || user.id,
         note: body.note ?? null,
       },
     });
@@ -434,7 +435,7 @@ async function updateSellerOrderStatus(user, orderId, body) {
     await syncParentOrderStatus(
       tx,
       sellerOrder.orderId,
-      user.id
+      user.actorId || user.id
     );
 
     return tx.sellerOrder.findUnique({
