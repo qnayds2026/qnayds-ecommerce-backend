@@ -1,185 +1,209 @@
-const { getOrderSheetConfig } = require("../../src/modules/order-sheet/order-sheet.config");
-const { toSheetDate } = require("../../src/modules/order-sheet/order-sheet.columns");
-const { planChanges, syncOrderSheet } = require("../../src/modules/order-sheet/order-sheet.service");
+jest.mock("../../src/config/db", () => ({ prisma: { orderItem: { findUnique: jest.fn() }, order: { findMany: jest.fn() } } }));
+jest.mock("../../src/services/shipping.service", () => ({ createShipment: jest.fn(), updateShipmentStatus: jest.fn() }));
 
-// The heading row of the team's ORDER tab, with its own spacing and the unnamed COD column.
-const HEADER = [
-  "SL.NO", "PRODUCT NAME", "        QTY", "WHOLE SALE PRICE", "DELIVERY+COD", "PACKING CHARGE",
-  "QNAYDS PROFIT", "RESELLER PRICE", "RESELLERS PROFIT", " ", "CUSTOMER NAME", "ADDRESS FORM",
-  "PHONE NUMBER", " TRACKING ID", "DISPATCHED DATE", "DELIVERY STATUS", "RESELLER NAME",
-  "PAYMENT SETTELED", "COD CREDITTED FROM POST OFFICE", "REPLACEMENT", "FOLLOW UP BY RINSHA",
-  "    EXPENSE ACCOUNT", "", "", "", "QCART ORDER NO",
-];
-const COL = { serial: 0, product: 1, qty: 2, price: 7, margin: 8, cod: 9, customer: 10, address: 11, phone: 12, tracking: 13, dispatched: 14, status: 15, reseller: 16, prepaid: 18, order: 25 };
+const request = require("supertest");
+const { prisma } = require("../../src/config/db");
+const shipping = require("../../src/services/shipping.service");
+const { applyUpdates, stepsTo } = require("../../src/modules/order-sheet/order-sheet.service");
+const { toRows } = require("../../src/modules/order-sheet/order-sheet.rows");
+const { loadScript } = require("./apps-script");
 
-const typedRow = (serial) => {
-  const row = Array(25).fill("");
-  Object.assign(row, { 0: String(serial), 1: "HOOK", 2: "1", 10: "TYPED BY HAND", 12: "9000000000" });
-  return row;
-};
-const expenseRow = () => {
-  const row = Array(25).fill("");
-  Object.assign(row, { 21: "1/12/2026", 22: "POST OFFICE", 23: "500", 24: "SW" });
-  return row;
-};
+const SECRET = "x".repeat(32);
 
-const makeOrder = (over = {}) => ({
-  orderNumber: "ORD-1",
-  status: "CONFIRMED",
-  hiddenByAdminAt: null,
-  shippingCharge: "0",
-  deliveryName: "Test Customer",
-  deliveryPhone: "9876543210",
-  deliveryAddressLine1: "1 Test Street",
-  deliveryAddressLine2: null,
-  deliveryCity: "Kochi",
-  deliveryState: "Kerala",
-  deliveryPostalCode: "682001",
-  reseller: { displayName: "Niyas" },
-  payments: [{ method: "COD" }],
-  orderItems: [
-    { sellerOrderId: "so-1", productName: "Solar Wall Lamp", variantName: "Standard", quantity: 1, subtotal: "279", resellerMargin: "120" },
-  ],
-  sellerOrders: [{ id: "so-1", status: "CONFIRMED", shipment: null }],
-  ...over,
+const dbItem = (shipment, status = "CONFIRMED") => ({
+  order: { deliveryPhone: "+91 98765 43210" },
+  sellerOrder: { id: "so-1", status, seller: { userId: "seller-user" }, shipment },
 });
-const shipped = (shipment, status = "SHIPPED") => ({
-  status,
-  sellerOrders: [{ id: "so-1", status, shipment: { trackingNumber: "CL1IN", status, shippedAt: new Date("2026-12-31T20:00:00Z"), ...shipment } }],
+const update = (over) => ({ id: "item-1", phone: "9876543210", status: "ON THE WAY", tracking: "CL1IN", ...over });
+const steps = () => shipping.updateShipmentStatus.mock.calls.map((c) => c[2].status);
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  jest.spyOn(console, "log").mockImplementation(() => {});
+  jest.spyOn(console, "error").mockImplementation(() => {});
 });
 
-// Applies the planned cells, as the real sheet would.
-function apply(rows, cells) {
-  const next = rows.map((r) => [...r]);
-  for (const { row, column, value } of cells) {
-    while (next.length <= row) next.push([]);
-    while (next[row].length <= column) next[row].push("");
-    next[row][column] = String(value);
-  }
-  return next;
-}
+describe("sheet status to QCart", () => {
+  const apply = async (shipment, over, status) => {
+    prisma.orderItem.findUnique.mockResolvedValue(dbItem(shipment, status));
+    return (await applyUpdates([update(over)]))[0].result;
+  };
 
-describe("planChanges", () => {
-  const sheet = [HEADER, typedRow(2), typedRow(1), expenseRow()];
-
-  test("adds a confirmed order below the last order, leaving typed rows and expenses alone", () => {
-    const { cells, added } = planChanges(sheet, [makeOrder()]);
-    expect(added).toBe(1);
-    expect(new Set(cells.map((c) => c.row))).toEqual(new Set([3]));
-
-    const row = apply(sheet, cells)[3];
-    expect(row[COL.order]).toBe("ORD-1");
-    expect(row[COL.serial]).toBe("3");
-    expect(row[COL.product]).toBe("SOLAR WALL LAMP");
-    expect(row[COL.price]).toBe("279");
-    expect(row[COL.margin]).toBe("120");
-    expect(row[COL.cod]).toBe("399");
-    expect(row[COL.customer]).toBe("Test Customer");
-    expect(row[COL.address]).toBe("1 Test Street, Kochi, Kerala, 682001");
-    expect(row[COL.phone]).toBe("9876543210");
-    expect(row[COL.reseller]).toBe("NIYAS");
-    expect(row[COL.status]).toBe("");
-    expect(row[22]).toBe("POST OFFICE");
+  test("creates the shipment from the tracking ID and ships it through the normal steps", async () => {
+    shipping.createShipment.mockResolvedValue({ id: "sh-1", status: "READY_TO_SHIP" });
+    expect(await apply(null, {})).toBe("updated");
+    expect(shipping.createShipment).toHaveBeenCalledWith(
+      { id: "seller-user" },
+      { sellerOrderId: "so-1", carrierName: "India Post", trackingNumber: "CL1IN" }
+    );
+    expect(steps()).toEqual(["PACKED", "SHIPPED"]);
   });
 
-  test("running again adds and changes nothing", () => {
-    const order = makeOrder(shipped());
-    const rows = apply(sheet, planChanges(sheet, [order]).cells);
-    expect(planChanges(rows, [order])).toEqual({ cells: [], added: 0, updated: 0 });
+  test("does not ship without a tracking ID", async () => {
+    expect(await apply(null, { tracking: "" })).toBe("tracking ID is missing");
+    expect(shipping.createShipment).not.toHaveBeenCalled();
   });
 
-  test("fills tracking, dispatch date (IST) and status when the order ships", () => {
-    const rows = apply(sheet, planChanges(sheet, [makeOrder()]).cells);
-    const { cells, updated } = planChanges(rows, [makeOrder(shipped())]);
-    expect(updated).toBe(1);
-    expect(cells.map((c) => [c.column, c.value])).toEqual([
-      [COL.tracking, "CL1IN"],
-      [COL.dispatched, 46388], // 1 January 2027: 20:00 UTC on the 31st is already the next day in India
-      [COL.status, "ON THE WAY"],
-    ]);
+  test.each([
+    ["SHIPPED", "READY TO DELIVER", ["IN_TRANSIT"]],
+    ["SHIPPED", "OUT FOR DELIVERY", ["IN_TRANSIT", "OUT_FOR_DELIVERY"]],
+    ["SHIPPED", "DELIVERED", ["IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED"]],
+    ["SHIPPED", "RETURNED", ["IN_TRANSIT", "RETURN_TO_ORIGIN"]],
+  ])("%s to %s", async (from, to, expected) => {
+    expect(await apply({ id: "sh-1", status: from }, { status: to }, "SHIPPED")).toBe("updated");
+    expect(steps()).toEqual(expected);
   });
 
-  test("never overwrites what the team typed or moves a status back", () => {
-    const rows = apply(sheet, planChanges(sheet, [makeOrder()]).cells);
-    rows[3][COL.tracking] = "TYPED";
-    rows[3][COL.dispatched] = "30/12/2026";
-    rows[3][COL.status] = "DELIVERED";
-    rows[3][COL.customer] = "Corrected Name";
-    expect(planChanges(rows, [makeOrder(shipped())]).cells).toEqual([]);
+  test.each([
+    ["moving back", { id: "sh-1", status: "OUT_FOR_DELIVERY" }, { status: "ON THE WAY" }, "SHIPPED", "unchanged"],
+    ["a hold", { id: "sh-1", status: "SHIPPED" }, { status: "KEPT ON HOLD" }, "SHIPPED", "unchanged"],
+    ["a delivered order", { id: "sh-1", status: "SHIPPED" }, { status: "RETURNED" }, "DELIVERED", "unchanged"],
+    ["a cancelled order", null, {}, "CANCELLED", "order is CANCELLED"],
+    ["an unconfirmed order", null, {}, "PENDING_PAYMENT", "order is PENDING_PAYMENT"],
+    ["another customer's row", null, { phone: "9000000000" }, "CONFIRMED", "phone number does not match the order"],
+  ])("changes nothing for %s", async (_name, shipment, over, status, expected) => {
+    expect(await apply(shipment, over, status)).toBe(expected);
+    expect(shipping.createShipment).not.toHaveBeenCalled();
+    expect(shipping.updateShipmentStatus).not.toHaveBeenCalled();
   });
 
-  test("marks a listed order cancelled, but never adds cancelled, unpaid or hidden orders", () => {
-    const cancelled = makeOrder({ status: "CANCELLED", sellerOrders: [{ id: "so-1", status: "CANCELLED", shipment: null }] });
-    const rows = apply(sheet, planChanges(sheet, [makeOrder()]).cells);
-    expect(planChanges(rows, [cancelled]).cells.map((c) => c.value)).toEqual(["CANCELLED"]);
-
-    for (const order of [cancelled, makeOrder({ status: "PENDING_PAYMENT" }), makeOrder({ hiddenByAdminAt: new Date() })]) {
-      expect(planChanges(sheet, [order]).cells).toEqual([]);
-    }
+  test("one failing row does not stop the next, and hides internal errors", async () => {
+    prisma.orderItem.findUnique.mockRejectedValueOnce(new Error("db password")).mockResolvedValueOnce(null);
+    expect((await applyUpdates([update(), update()])).map((r) => r.result)).toEqual(["failed, will retry", "order not found"]);
   });
 
-  test("writes one row per product, and the COD amounts add up to the order total", () => {
-    const order = makeOrder({
-      shippingCharge: "40",
-      payments: [{ method: "ONLINE" }],
-      orderItems: [
-        { sellerOrderId: "so-1", productName: "Portable Mesh Nebulizer", variantName: "Standard", quantity: 2, subtotal: "498", resellerMargin: "150" },
-        { sellerOrderId: "so-1", productName: "T-Shirt", variantName: "Red", quantity: 1, subtotal: "100", resellerMargin: null },
-      ],
-    });
-    const rows = apply(sheet, planChanges(sheet, [order]).cells);
-    expect(rows[3][COL.product]).toBe("MESH NEBULIZER");
-    expect(rows[4][COL.product]).toBe("T-SHIRT - RED");
-    expect(Number(rows[3][COL.cod]) + Number(rows[4][COL.cod])).toBe(498 + 300 + 100 + 40);
-    expect(rows[3][COL.prepaid]).toBe("PREPAID");
-    expect([rows[3][COL.serial], rows[4][COL.serial]]).toEqual(["3", "4"]);
-  });
-
-  test("skips a row whose phone number belongs to someone else", () => {
-    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
-    const rows = apply(sheet, planChanges(sheet, [makeOrder()]).cells);
-    rows[3][COL.phone] = "9000000000";
-    expect(planChanges(rows, [makeOrder(shipped())]).cells).toEqual([]);
-    warn.mockRestore();
-  });
-
-  test("refuses a sheet without the order number heading", () => {
-    expect(() => planChanges([HEADER.slice(0, 25)], [makeOrder()])).toThrow("QCART ORDER NO");
+  test("never invents a failed delivery", () => {
+    expect(stepsTo("READY_TO_SHIP", "RETURN_TO_ORIGIN")).not.toContain("DELIVERY_FAILED");
+    expect(stepsTo("DELIVERED", "RETURN_TO_ORIGIN")).toBeNull();
   });
 });
 
-test("does not contact Google when no order changed", async () => {
-  const client = { read: jest.fn(), write: jest.fn() };
-  const db = { order: { findMany: jest.fn().mockResolvedValue([]) } };
-  await syncOrderSheet({ db, client, since: new Date() });
-  expect(client.read).not.toHaveBeenCalled();
-});
+describe("access", () => {
+  const app = require("../../server");
+  const get = (secret) => request(app).get("/api/v1/order-sheet/rows").set("Authorization", `Bearer ${secret}`);
+  afterEach(() => delete process.env.ORDER_SHEET_SECRET);
 
-describe("settings", () => {
-  const key = JSON.stringify({ client_email: "a@b.iam.gserviceaccount.com", private_key: "secret-key" });
-  const url = "https://docs.google.com/spreadsheets/d/1abcdefghijklmnopqrstuvwxyz/edit?usp=sharing";
-
-  test("is off when not configured", () => {
-    expect(getOrderSheetConfig({})).toBeNull();
-    expect(getOrderSheetConfig({ ORDERS_SHEET_URL: url })).toBeNull();
+  test("is off without a long enough secret", async () => {
+    expect((await get("")).status).toBe(404);
+    process.env.ORDER_SHEET_SECRET = "short";
+    expect((await get("short")).status).toBe(404);
   });
 
-  test("reads the link and the key as JSON or base64", () => {
-    for (const value of [key, Buffer.from(key).toString("base64")]) {
-      expect(getOrderSheetConfig({ ORDERS_SHEET_URL: url, GOOGLE_SERVICE_ACCOUNT_JSON: value })).toEqual({
-        spreadsheetId: "1abcdefghijklmnopqrstuvwxyz",
-        tabName: "ORDER",
-        email: "a@b.iam.gserviceaccount.com",
-        privateKey: "secret-key",
-      });
-    }
-  });
-
-  test("never repeats the key in an error", () => {
-    expect(() => getOrderSheetConfig({ ORDERS_SHEET_URL: url, GOOGLE_SERVICE_ACCOUNT_JSON: "{secret-key" })).toThrow(/^(?!.*secret-key)/);
+  test("needs the right secret", async () => {
+    process.env.ORDER_SHEET_SECRET = SECRET;
+    prisma.order.findMany.mockResolvedValue([]);
+    expect((await get("wrong")).status).toBe(401);
+    expect((await get(SECRET)).body).toEqual({ success: true, data: [] });
   });
 });
 
-test("toSheetDate matches the serial Google Sheets uses", () => {
-  expect(toSheetDate(new Date("2026-11-25T06:00:00Z"))).toBe(46351); // 25/11/2026 in the team's sheet
+describe("rows", () => {
+  const order = {
+    status: "CONFIRMED", hiddenByAdminAt: null, shippingCharge: "40",
+    deliveryName: "Test", deliveryPhone: "9876543210", deliveryAddressLine1: "1 Test St,", deliveryAddressLine2: null,
+    deliveryCity: "Kochi", deliveryState: "Kerala", deliveryPostalCode: "682001",
+    reseller: { displayName: "Niyas" }, payments: [{ method: "ONLINE" }],
+    orderItems: [
+      { id: "a", sellerOrderId: "so", productName: "Portable Mesh Nebulizer", variantName: "Standard", quantity: 2, subtotal: "498", resellerMargin: "150" },
+      { id: "b", sellerOrderId: "so", productName: "T-Shirt", variantName: "Red", quantity: 1, subtotal: "100", resellerMargin: null },
+    ],
+    sellerOrders: [{ id: "so", status: "CONFIRMED", shipment: null }],
+  };
+
+  test("one row per product, and the COD values add up to the order total", () => {
+    const [a, b] = toRows(order);
+    expect(a).toMatchObject({ product: "MESH NEBULIZER", quantity: 2, price: 498, margin: 300, cod: 838, prepaid: "PREPAID", reseller: "NIYAS", address: "1 Test St, Kochi, Kerala, 682001", status: "", canAdd: true });
+    expect(b).toMatchObject({ product: "T-SHIRT - RED", cod: 100 });
+  });
+
+  test("cancelled and hidden orders are never added", () => {
+    expect(toRows({ ...order, status: "CANCELLED" })[0].canAdd).toBe(false);
+    expect(toRows({ ...order, hiddenByAdminAt: new Date() })[0].canAdd).toBe(false);
+  });
+});
+
+describe("Apps Script", () => {
+  const HEADER = ["SL.NO", "PRODUCT NAME", "        QTY", "WHOLE SALE PRICE", "RESELLER PRICE", "RESELLERS PROFIT", " ", "CUSTOMER NAME", "ADDRESS FORM", "PHONE NUMBER", " TRACKING ID", "DISPATCHED DATE", "DELIVERY STATUS", "RESELLER NAME", "COD CREDITTED FROM POST OFFICE", "EXPENSE ACCOUNT"];
+  const typed = [1, "HOOK", 1, 90, "", "", 250, "Typed", "Addr", 9000000000, "", "", "ON THE WAY", "NIYAS", "", "x"];
+  const expense = [...Array(15).fill(""), "500"];
+  const qcart = (over = {}) => ({
+    id: "item-1", canAdd: true, product: "HOOK", quantity: 2, price: 200, margin: 100, cod: 300, customer: "=1+1", address: "A", phone: "9876543210",
+    reseller: "NEW NAME", prepaid: "", tracking: "", shippedAt: null, status: "", ...over,
+  });
+  const STATUS = 12;
+
+  const start = (orders, sheet = [HEADER, typed, expense, expense]) => loadScript({ sheet, orders, secret: SECRET });
+
+  test("adds an order once, below the last order, beside the expense list", () => {
+    const env = start([qcart()]);
+    env.run("sync");
+    env.run("sync");
+    expect(env.sheet).toHaveLength(4);
+    expect(env.sheet[1]).toEqual(typed);
+    expect(env.sheet[2]).toEqual([2, "HOOK", 2, "", 200, 100, 300, "1+1", "A", "9876543210", "", "", "", "NEW NAME", "", "500"]);
+  });
+
+  test("setup connects an order that is already in the sheet instead of adding it", () => {
+    const row = [2, "HOOK", 2, "", 200, 100, 300, "Name", "A", 9876543210, "", "", "", "", "", ""];
+    const env = start([qcart()], [HEADER, typed, row]);
+    env.run("setup");
+    expect(env.sheet).toHaveLength(3);
+    expect(env.triggers).toEqual(["sync"]);
+  });
+
+  test("sends a status changed in the sheet, but not rows the team typed", () => {
+    const env = start([qcart()]);
+    env.run("sync");
+    env.sheet[2][10] = "CL1IN";
+    env.sheet[2][STATUS] = "ON THE WAY";
+    env.run("sync");
+    expect(env.sent).toEqual([{ id: "item-1", phone: "9876543210", status: "ON THE WAY", tracking: "CL1IN" }]);
+  });
+
+  test("DELIVERED is sent only when it is still there on the next run", () => {
+    const env = start([qcart()]);
+    env.run("sync");
+    env.sheet[2][STATUS] = "DELIVERED";
+    env.run("sync");
+    expect(env.sent).toEqual([]);
+    env.sheet[2][STATUS] = "RETURNED"; // corrected, so the wait starts again
+    env.run("sync");
+    expect(env.sent).toEqual([]);
+    env.run("sync");
+    expect(env.sent.map((u) => u.status)).toEqual(["RETURNED"]);
+  });
+
+  test.each(["open", "unknown"])("sends nothing while the sharing is %s", (sharing) => {
+    const env = start([qcart()]);
+    env.run("sync");
+    env.sharing = sharing;
+    env.sheet[2][STATUS] = "ON THE WAY";
+    env.run("sync");
+    expect(env.sent).toEqual([]);
+  });
+
+  test("fills gaps from QCart, without overwriting the team or moving a status back", () => {
+    const env = start([qcart()]);
+    env.run("sync");
+    env.sheet[2][10] = "TYPED";
+    env.orders = [qcart({ tracking: "CL1IN", shippedAt: "2026-12-31T20:00:00Z", status: "ON THE WAY" })];
+    env.run("sync");
+    expect(env.sheet[2][10]).toBe("TYPED");
+    expect(env.sheet[2][11].getDate()).toBe(1); // 20:00 UTC is already the next day in India
+    expect(env.sheet[2][STATUS]).toBe("ON THE WAY");
+    env.sheet[2][STATUS] = "OUT FOR DELIVERY";
+    env.run("sync");
+    expect(env.sheet[2][STATUS]).toBe("OUT FOR DELIVERY");
+    expect(env.sent.map((u) => u.status)).toEqual(["OUT FOR DELIVERY"]);
+  });
+
+  test("does not touch a row that now holds another customer", () => {
+    const env = start([qcart()]);
+    env.run("sync");
+    env.sheet[2][9] = 9111111111;
+    env.orders = [qcart({ status: "CANCELLED", canAdd: false })];
+    env.run("sync");
+    expect(env.sheet[2][STATUS]).toBe("");
+  });
 });

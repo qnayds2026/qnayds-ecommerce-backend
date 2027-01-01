@@ -33,14 +33,11 @@ const paymentRoutes = require("./src/modules/payments/payments.routes");
 const notificationRoutes = require("./src/modules/notifications/notifications.routes");
 const shippingRoutes = require("./src/modules/shipping/shipping.routes");
 const reviewRoutes = require("./src/modules/reviews/reviews.routes");
+const orderSheetRoutes = require("./src/modules/order-sheet/order-sheet.routes");
 
 const {
   startReturnEscalationJob,
 } = require("./src/jobs/return-escalation.job");
-const {
-  startOrderSheetJob,
-  orderSheetMiddleware,
-} = require("./src/jobs/order-sheet.job");
 
 const {
   errorHandler,
@@ -65,9 +62,6 @@ app.use(
   }),
 );
 
-// Copies order changes to the Google Sheet, when it is configured
-app.use(orderSheetMiddleware);
-
 // Razorpay webhook must be mounted before express.json()
 // Ensure the webhook router uses express.raw() for its webhook endpoint.
 app.use("/api/v1/webhooks", webhookRoutes);
@@ -88,6 +82,7 @@ app.get("/", (req, res) => {
 
 // API routes
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/order-sheet", orderSheetRoutes);
 app.use("/api/v1/users", usersRoutes);
 app.use("/api/v1/checkout", checkoutRoutes);
 app.use("/api/v1/returns", returnsRoutes);
@@ -126,7 +121,6 @@ async function startServer() {
 
     // Start background jobs
     startReturnEscalationJob();
-    startOrderSheetJob();
 
     // Start HTTP server
     app.listen(PORT, "0.0.0.0", () => {

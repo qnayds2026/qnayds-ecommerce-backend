@@ -1,160 +1,168 @@
-const { COLUMNS, findHeader, isBlank } = require("./order-sheet.columns");
+const { prisma } = require("../../config/db");
+const shippingService = require("../../services/shipping.service");
+const { SHIPPING_STATUS_TRANSITIONS } = require("../shipping/shipping-status");
+const { toRows } = require("./order-sheet.rows");
 
-// Orders that have been confirmed, including those that have since moved on.
-const CONFIRMED_STATUSES = ["CONFIRMED", "PROCESSING", "SHIPPED", "DELIVERED", "REFUNDED"];
+const DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const CARRIER = "India Post"; // the sheet has no courier column, and the team ships by post
 
-const ORDER_SELECT = {
-  orderNumber: true,
-  status: true,
-  hiddenByAdminAt: true,
-  shippingCharge: true,
-  deliveryName: true,
-  deliveryPhone: true,
-  deliveryAddressLine1: true,
-  deliveryAddressLine2: true,
-  deliveryCity: true,
-  deliveryState: true,
-  deliveryPostalCode: true,
-  reseller: { select: { displayName: true } },
-  orderItems: {
-    select: {
-      sellerOrderId: true,
-      productName: true,
-      variantName: true,
-      quantity: true,
-      subtotal: true,
-      resellerMargin: true,
-    },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  },
-  // The newest attempt: an online payment can be retried.
-  payments: {
-    select: { method: true },
-    orderBy: { createdAt: "desc" },
-    take: 1,
-  },
-  sellerOrders: {
-    select: {
-      id: true,
-      status: true,
-      shipment: { select: { trackingNumber: true, status: true, shippedAt: true } },
-    },
-  },
+const LISTED_STATUSES = ["CONFIRMED", "PROCESSING", "SHIPPED", "DELIVERED", "REFUNDED", "CANCELLED"];
+
+// What each DELIVERY STATUS in the sheet means in QCart. KEPT ON HOLD has no QCart equivalent.
+const SHIPMENT_STATUS_OF_SHEET = {
+  "ON THE WAY": "SHIPPED",
+  "READY TO DELIVER": "IN_TRANSIT",
+  "OUT FOR DELIVERY": "OUT_FOR_DELIVERY",
+  DELIVERED: "DELIVERED",
+  RETURNED: "RETURN_TO_ORIGIN",
 };
 
-// since: only orders changed after this time. Leave out for every order.
-function findOrders(db, since) {
-  const changed = { updatedAt: { gte: since } };
+// How far along a shipment is. The sheet can only move it forward.
+const PROGRESS = {
+  READY_TO_SHIP: 0,
+  PACKED: 1,
+  SHIPPED: 2,
+  IN_TRANSIT: 3,
+  DELIVERY_FAILED: 3,
+  OUT_FOR_DELIVERY: 4,
+  DELIVERED: 5,
+  RETURN_TO_ORIGIN: 5,
+};
 
-  return db.order.findMany({
+async function listRows() {
+  const orders = await prisma.order.findMany({
     where: {
-      // Cancelled orders are never added. They are read to mark rows already in the sheet.
-      status: { in: [...CONFIRMED_STATUSES, "CANCELLED"] },
-      ...(since && {
-        OR: [
-          changed,
-          { sellerOrders: { some: { OR: [changed, { shipment: { is: changed } }] } } },
-        ],
-      }),
+      status: { in: LISTED_STATUSES },
+      createdAt: { gte: new Date(Date.now() - DAYS * DAY_MS) },
     },
-    select: ORDER_SELECT,
+    select: {
+      status: true,
+      hiddenByAdminAt: true,
+      shippingCharge: true,
+      deliveryName: true,
+      deliveryPhone: true,
+      deliveryAddressLine1: true,
+      deliveryAddressLine2: true,
+      deliveryCity: true,
+      deliveryState: true,
+      deliveryPostalCode: true,
+      reseller: { select: { displayName: true } },
+      orderItems: {
+        select: {
+          id: true,
+          sellerOrderId: true,
+          productName: true,
+          variantName: true,
+          quantity: true,
+          subtotal: true,
+          resellerMargin: true,
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      },
+      // The newest attempt: an online payment can be retried.
+      payments: { select: { method: true }, orderBy: { createdAt: "desc" }, take: 1 },
+      sellerOrders: {
+        select: {
+          id: true,
+          status: true,
+          shipment: { select: { trackingNumber: true, status: true, shippedAt: true } },
+        },
+      },
+    },
     orderBy: { createdAt: "asc" },
   });
+  return orders.flatMap(toRows);
 }
 
-function toLines(order) {
-  const sellerOrders = new Map(order.sellerOrders.map((so) => [so.id, so]));
-  return order.orderItems.map((item, index) => ({
-    order,
-    item,
-    sellerOrder: sellerOrders.get(item.sellerOrderId),
-    isFirst: index === 0,
-  }));
+// The steps QCart requires between two shipment statuses, for example
+// PACKED -> SHIPPED -> IN_TRANSIT -> OUT_FOR_DELIVERY. A failed delivery is never invented on the way.
+function stepsTo(from, to) {
+  const queue = [[from]];
+  const seen = new Set([from]);
+  while (queue.length > 0) {
+    const path = queue.shift();
+    const last = path[path.length - 1];
+    if (last === to) return path.slice(1);
+    for (const next of SHIPPING_STATUS_TRANSITIONS[last] || []) {
+      if (seen.has(next) || next === "DELIVERY_FAILED") continue;
+      seen.add(next);
+      queue.push([...path, next]);
+    }
+  }
+  return null;
 }
 
 const phoneKey = (phone) => String(phone ?? "").replace(/\D/g, "").slice(-10);
 
-// Works out which cells to write. Rows are matched by order number, so running it again adds nothing.
-// Rows the team typed in have no order number, and are never changed.
-function planChanges(rows, orders) {
-  const { row: headerRow, position } = findHeader(rows);
-  const rowsOf = new Map();
-  let lastRow = headerRow;
-  let lastSerial = 0;
+// Returns what happened: "updated", "unchanged", or the reason it was refused.
+async function applyUpdate({ id, phone, status, tracking }) {
+  const target = SHIPMENT_STATUS_OF_SHEET[status];
+  if (!target) return "unchanged";
 
-  rows.forEach((row, index) => {
-    if (index <= headerRow) return;
-    // Only the order columns count: the expense list beside them has its own length.
-    if (COLUMNS.some((c) => !isBlank(row[position[c.key]]))) lastRow = index;
-
-    const serial = Number(row[position.serial]);
-    if (Number.isInteger(serial)) lastSerial = Math.max(lastSerial, serial);
-
-    const number = String(row[position.orderNumber] ?? "").trim();
-    if (number) rowsOf.set(number, [...(rowsOf.get(number) || []), index]);
+  const item = await prisma.orderItem.findUnique({
+    where: { id },
+    select: {
+      order: { select: { deliveryPhone: true } },
+      sellerOrder: {
+        select: {
+          id: true,
+          status: true,
+          seller: { select: { userId: true } },
+          shipment: { select: { id: true, status: true } },
+        },
+      },
+    },
   });
+  if (!item) return "order not found";
+  // Guards against a row that was sorted or pasted over another customer's.
+  if (phoneKey(item.order.deliveryPhone) !== phoneKey(phone)) return "phone number does not match the order";
 
-  const cells = [];
-  const put = (row, column, value) =>
-    cells.push({
-      row,
-      column: position[column.key],
-      value,
-      ...(column.format && { format: column.format }),
-    });
-  let added = 0;
-  let updated = 0;
-
-  for (const order of orders) {
-    const lines = toLines(order);
-    const existing = rowsOf.get(order.orderNumber);
-
-    if (!existing) {
-      if (!CONFIRMED_STATUSES.includes(order.status) || order.hiddenByAdminAt) continue;
-      for (const line of lines) {
-        lastRow += 1;
-        lastSerial += 1;
-        line.serial = lastSerial;
-        for (const column of COLUMNS) {
-          const value = column.value(line);
-          if (value !== "") put(lastRow, column, value);
-        }
-      }
-      added += 1;
-      continue;
-    }
-
-    const before = cells.length;
-    existing.forEach((rowIndex, index) => {
-      const row = rows[rowIndex];
-      // If part of the sheet was sorted on its own, the order number may sit beside another customer.
-      if (phoneKey(row[position.phone]) !== phoneKey(order.deliveryPhone)) {
-        console.warn(`Order sheet: row ${rowIndex + 1} does not match ${order.orderNumber}, skipped.`);
-        return;
-      }
-
-      const product = COLUMNS.find((c) => c.key === "product");
-      const line =
-        lines.find((l) => product.value(l) === row[position.product]) || lines[index] || lines[0];
-      for (const column of COLUMNS) {
-        const value = column.update && column.value(line);
-        if (column.update?.(row[position[column.key]], value)) put(rowIndex, column, value);
-      }
-    });
-    if (cells.length > before) updated += 1;
+  const { sellerOrder } = item;
+  if (["DELIVERED", "REFUNDED"].includes(sellerOrder.status)) return "unchanged";
+  if (!["CONFIRMED", "PROCESSING", "SHIPPED"].includes(sellerOrder.status)) {
+    return `order is ${sellerOrder.status}`;
   }
 
-  return { cells, added, updated };
+  // The same services the seller and admin pages use, so stock, order status, history and
+  // notifications all follow their normal rules.
+  const user = { id: sellerOrder.seller.userId };
+  let { shipment } = sellerOrder;
+
+  if (!shipment) {
+    if (!tracking) return "tracking ID is missing";
+    shipment = await shippingService.createShipment(user, {
+      sellerOrderId: sellerOrder.id,
+      carrierName: CARRIER,
+      trackingNumber: tracking,
+    });
+  }
+
+  if (PROGRESS[target] <= PROGRESS[shipment.status]) return "unchanged";
+  const steps = stepsTo(shipment.status, target);
+  if (!steps) return `cannot change from ${shipment.status} to ${target}`;
+
+  for (const step of steps) {
+    await shippingService.updateShipmentStatus(user, shipment.id, {
+      status: step,
+      description: "Updated from the order sheet",
+    });
+  }
+  return "updated";
 }
 
-async function syncOrderSheet({ db, client, since }) {
-  const orders = await findOrders(db, since);
-  if (orders.length === 0) return { added: 0, updated: 0 };
-
-  const { tab, rows } = await client.read();
-  const { cells, added, updated } = planChanges(rows, orders);
-  await client.write(tab, cells);
-  return { added, updated };
+async function applyUpdates(updates) {
+  const results = [];
+  for (const update of updates) {
+    try {
+      results.push({ id: update.id, result: await applyUpdate(update) });
+    } catch (error) {
+      // One bad row must not stop the others. It is sent again on the next run.
+      console.error(`Order sheet update failed for item ${update.id}:`, error.message);
+      results.push({ id: update.id, result: error.statusCode ? error.message : "failed, will retry" });
+    }
+  }
+  return results;
 }
 
-module.exports = { syncOrderSheet, planChanges };
+module.exports = { listRows, applyUpdates, stepsTo };
