@@ -37,6 +37,10 @@ const reviewRoutes = require("./src/modules/reviews/reviews.routes");
 const {
   startReturnEscalationJob,
 } = require("./src/jobs/return-escalation.job");
+const {
+  startOrderSheetJob,
+  orderSheetMiddleware,
+} = require("./src/jobs/order-sheet.job");
 
 const {
   errorHandler,
@@ -60,6 +64,9 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key"],  
   }),
 );
+
+// Copies order changes to the Google Sheet, when it is configured
+app.use(orderSheetMiddleware);
 
 // Razorpay webhook must be mounted before express.json()
 // Ensure the webhook router uses express.raw() for its webhook endpoint.
@@ -119,6 +126,7 @@ async function startServer() {
 
     // Start background jobs
     startReturnEscalationJob();
+    startOrderSheetJob();
 
     // Start HTTP server
     app.listen(PORT, "0.0.0.0", () => {
