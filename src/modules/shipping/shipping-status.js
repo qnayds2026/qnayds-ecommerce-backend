@@ -1,4 +1,6 @@
 
+const { canTransitionOrderStatus } = require("../orders/order-status");
+
 const SHIPPING_STATUS = {
   READY_TO_SHIP: "READY_TO_SHIP",
   PACKED: "PACKED",
@@ -51,9 +53,40 @@ function canTransitionShippingStatus(
     : false;
 }
 
+// Order status that a shipment status brings with it. Returns null when the
+// order does not have to move: either the shipment status has no order step, or
+// the order is already there (the seller marked it from the order page).
+function getOrderStatusForShipment(orderStatus, shipmentStatus) {
+  if (shipmentStatus === SHIPPING_STATUS.SHIPPED) {
+    return ["SHIPPED", "DELIVERED", "REFUNDED"].includes(orderStatus)
+      ? null
+      : "SHIPPED";
+  }
+
+  if (shipmentStatus === SHIPPING_STATUS.DELIVERED) {
+    return ["DELIVERED", "REFUNDED"].includes(orderStatus)
+      ? null
+      : "DELIVERED";
+  }
+
+  return null;
+}
+
+// A shipment can be created and packed while the order is still CONFIRMED, so
+// shipping it moves the order straight to SHIPPED. Everything else follows the
+// normal order transitions.
+function canShipmentMoveOrder(orderStatus, nextOrderStatus) {
+  return (
+    (orderStatus === "CONFIRMED" && nextOrderStatus === "SHIPPED") ||
+    canTransitionOrderStatus(orderStatus, nextOrderStatus)
+  );
+}
+
 module.exports = {
   SHIPPING_STATUS,
   SHIPPING_STATUS_VALUES,
   SHIPPING_STATUS_TRANSITIONS,
   canTransitionShippingStatus,
+  getOrderStatusForShipment,
+  canShipmentMoveOrder,
 };

@@ -4,12 +4,15 @@ const ApiError = require("../utils/ApiError");
 
 const {
   canTransitionShippingStatus,
+  canShipmentMoveOrder,
+  getOrderStatusForShipment,
   SHIPPING_STATUS,
 } = require("../modules/shipping/shipping-status");
 
 const {
-  canTransitionOrderStatus,
-} = require("../modules/orders/order-status");
+  applyStockForOrderStatus,
+  STATUS_TRANSACTION_OPTIONS,
+} = require("./stock.service");
 
 const {
   createManyNotifications,
@@ -199,14 +202,23 @@ async function updateShipmentStatus(user, shipmentId, data) {
 
     const sellerOrder = shipment.sellerOrder;
 
+    if (sellerOrder.status === "CANCELLED") {
+      throw ApiError.badRequest(
+        "Shipment cannot be updated because the order is cancelled"
+      );
+    }
+
+    const nextOrderStatus = getOrderStatusForShipment(
+      sellerOrder.status,
+      data.status
+    );
+
     if (
-      [SHIPPING_STATUS.SHIPPED, SHIPPING_STATUS.DELIVERED].includes(
-        data.status
-      ) &&
-      !canTransitionOrderStatus(sellerOrder.status, data.status)
+      nextOrderStatus &&
+      !canShipmentMoveOrder(sellerOrder.status, nextOrderStatus)
     ) {
       throw ApiError.badRequest(
-        `Seller order cannot change from ${sellerOrder.status} to ${data.status}`
+        `Seller order cannot change from ${sellerOrder.status} to ${nextOrderStatus}`
       );
     }
 
@@ -239,11 +251,7 @@ async function updateShipmentStatus(user, shipmentId, data) {
       },
     });
 
-    if (
-      [SHIPPING_STATUS.SHIPPED, SHIPPING_STATUS.DELIVERED].includes(
-        data.status
-      )
-    ) {
+    if (nextOrderStatus) {
       const sellerOrderUpdate = await tx.sellerOrder.updateMany({
         where: {
           id: sellerOrder.id,
@@ -251,7 +259,7 @@ async function updateShipmentStatus(user, shipmentId, data) {
           status: sellerOrder.status,
         },
         data: {
-          status: data.status,
+          status: nextOrderStatus,
         },
       });
 
@@ -261,12 +269,14 @@ async function updateShipmentStatus(user, shipmentId, data) {
         );
       }
 
+      await applyStockForOrderStatus(tx, sellerOrder.id, nextOrderStatus);
+
       await tx.orderStatusHistory.create({
         data: {
           orderId: sellerOrder.orderId,
           sellerOrderId: sellerOrder.id,
           oldStatus: sellerOrder.status,
-          newStatus: data.status,
+          newStatus: nextOrderStatus,
           changedBy: user.id,
           note: `Shipment status updated to ${data.status}`,
         },
@@ -300,11 +310,12 @@ async function updateShipmentStatus(user, shipmentId, data) {
       orderNumber: sellerOrder.order.orderNumber,
       orderId: sellerOrder.orderId,
       sellerOrderId: sellerOrder.id,
+      orderDelivered: nextOrderStatus === "DELIVERED",
     };
-  });
+  }, STATUS_TRANSACTION_OPTIONS);
 
-  // Notify customer when shipment is delivered.
-  if (data.status === SHIPPING_STATUS.DELIVERED) {
+  // Notify customer when the shipment delivers the order.
+  if (result.orderDelivered) {
     await createManyNotifications([
       {
         userId: result.customerUserId,

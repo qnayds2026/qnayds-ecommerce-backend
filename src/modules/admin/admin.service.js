@@ -2,12 +2,15 @@ const { prisma } = require("../../config/db");
 const ApiError = require("../../utils/ApiError");
 const {
   canTransitionShippingStatus,
+  canShipmentMoveOrder,
+  getOrderStatusForShipment,
   SHIPPING_STATUS,
 } = require("../shipping/shipping-status");
 
 const {
-  canTransitionOrderStatus,
-} = require("../orders/order-status");
+  applyStockForOrderStatus,
+  STATUS_TRANSACTION_OPTIONS,
+} = require("../../services/stock.service");
 
 // Payment fields the admin needs (method, status, id for COD collect)
 const PAYMENTS_INCLUDE = {
@@ -822,17 +825,23 @@ async function updateAdminShipmentStatus(
 
     const sellerOrder = shipment.sellerOrder;
 
+    if (sellerOrder.status === "CANCELLED") {
+      throw ApiError.badRequest(
+        "Shipment cannot be updated because the order is cancelled"
+      );
+    }
+
+    const nextOrderStatus = getOrderStatusForShipment(
+      sellerOrder.status,
+      data.status
+    );
+
     if (
-      [SHIPPING_STATUS.SHIPPED, SHIPPING_STATUS.DELIVERED].includes(
-        data.status
-      ) &&
-      !canTransitionOrderStatus(
-        sellerOrder.status,
-        data.status
-      )
+      nextOrderStatus &&
+      !canShipmentMoveOrder(sellerOrder.status, nextOrderStatus)
     ) {
       throw ApiError.badRequest(
-        `Seller order cannot change from ${sellerOrder.status} to ${data.status}`
+        `Seller order cannot change from ${sellerOrder.status} to ${nextOrderStatus}`
       );
     }
 
@@ -865,18 +874,14 @@ async function updateAdminShipmentStatus(
       },
     });
 
-    if (
-      [SHIPPING_STATUS.SHIPPED, SHIPPING_STATUS.DELIVERED].includes(
-        data.status
-      )
-    ) {
+    if (nextOrderStatus) {
       const sellerOrderUpdate = await tx.sellerOrder.updateMany({
         where: {
           id: sellerOrder.id,
           status: sellerOrder.status,
         },
         data: {
-          status: data.status,
+          status: nextOrderStatus,
         },
       });
 
@@ -886,12 +891,14 @@ async function updateAdminShipmentStatus(
         );
       }
 
+      await applyStockForOrderStatus(tx, sellerOrder.id, nextOrderStatus);
+
       await tx.orderStatusHistory.create({
         data: {
           orderId: sellerOrder.orderId,
           sellerOrderId: sellerOrder.id,
           oldStatus: sellerOrder.status,
-          newStatus: data.status,
+          newStatus: nextOrderStatus,
           changedBy: admin.id,
           note: `Admin updated shipment status to ${data.status}`,
         },
@@ -922,7 +929,7 @@ async function updateAdminShipmentStatus(
         },
       },
     });
-  });
+  }, STATUS_TRANSACTION_OPTIONS);
 }
 
 
