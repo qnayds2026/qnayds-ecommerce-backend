@@ -11,14 +11,17 @@ async function updateInventory(user, variantId, { delta, available }) {
 
   let result;
   if (delta !== undefined) {
-    // Kurakkumbol quantityAvailable >= |delta| ennu DB-il thanne check cheyyum (atomic)
-    result = await prisma.inventory.updateMany({
-      where: {
-        variantId,
-        ...(delta < 0 && { quantityAvailable: { gte: -delta } }),
-      },
-      data: { quantityAvailable: { increment: delta } },
-    });
+    // Units reserved for open orders cannot be removed. Checked in the same
+    // statement as the update, so a checkout at the same moment cannot slip in.
+    const count = await prisma.$executeRaw`
+      UPDATE "inventory"
+      SET "quantityAvailable" = "quantityAvailable" + ${delta},
+          "updatedAt" = NOW()
+      WHERE "variantId" = ${variantId}
+        AND (${delta} >= 0
+          OR "quantityAvailable" + ${delta} >= "quantityReserved")
+    `;
+    result = { count };
   } else {
     result = await prisma.inventory.updateMany({
   where: {
@@ -30,7 +33,9 @@ async function updateInventory(user, variantId, { delta, available }) {
   }
 
   if (result.count === 0)
-    throw ApiError.conflict("Insufficient stock or inventory record missing");
+    throw ApiError.conflict(
+      "Stock cannot go below the quantity reserved for open orders, or the inventory record is missing"
+    );
 
   return prisma.inventory.findUnique({ where: { variantId } });
 }

@@ -4,6 +4,12 @@ const { prisma } = require("../config/db");
 const ApiError = require("../utils/ApiError");
 const { getSellerByUser } = require("./ownership.service");
 const { canTransitionOrderStatus } = require("../modules/orders/order-status");
+const { SHIPPING_STATUS } = require("../modules/shipping/shipping-status");
+const {
+  applyStockForOrderStatus,
+  releaseReservedStock,
+  STATUS_TRANSACTION_OPTIONS,
+} = require("./stock.service");
 const { priceReselling } = require("../modules/checkout/checkout.pricing");
 const {
   createManyNotifications,
@@ -380,6 +386,9 @@ async function updateSellerOrderStatus(user, orderId, body) {
       id: orderId,
       sellerId: seller.id,
     },
+    include: {
+      shipment: true,
+    },
   });
 
   if (!sellerOrder) {
@@ -403,6 +412,17 @@ async function updateSellerOrderStatus(user, orderId, body) {
     );
   }
 
+  const { shipment } = sellerOrder;
+
+  if (
+    body.status === "DELIVERED" &&
+    shipment?.status === SHIPPING_STATUS.RETURN_TO_ORIGIN
+  ) {
+    throw ApiError.badRequest(
+      "This shipment was returned to origin and cannot be marked as delivered"
+    );
+  }
+
   const updatedSellerOrder = await prisma.$transaction(async (tx) => {
     const result = await tx.sellerOrder.updateMany({
       where: {
@@ -419,6 +439,41 @@ async function updateSellerOrderStatus(user, orderId, body) {
       throw ApiError.conflict(
         "Order status was changed by another request. Please refresh and try again."
       );
+    }
+
+    await applyStockForOrderStatus(tx, sellerOrder.id, body.status);
+
+    // Keep the shipment in step with an order delivered from the order page.
+    if (
+      body.status === "DELIVERED" &&
+      shipment &&
+      shipment.status !== SHIPPING_STATUS.DELIVERED
+    ) {
+      const shipmentUpdate = await tx.shipment.updateMany({
+        where: {
+          id: shipment.id,
+          status: shipment.status,
+        },
+        data: {
+          status: SHIPPING_STATUS.DELIVERED,
+        },
+      });
+
+      if (shipmentUpdate.count !== 1) {
+        throw ApiError.conflict(
+          "Shipment status changed. Please refresh and try again."
+        );
+      }
+
+      await tx.shipmentEvent.create({
+        data: {
+          shipmentId: shipment.id,
+          status: SHIPPING_STATUS.DELIVERED,
+          description: body.note ?? "Marked as delivered from the order page",
+          source: "SELLER",
+          actorId: user.id,
+        },
+      });
     }
 
     await tx.orderStatusHistory.create({
@@ -466,7 +521,7 @@ async function updateSellerOrderStatus(user, orderId, body) {
         },
       },
     });
-  });
+  }, STATUS_TRANSACTION_OPTIONS);
 
   return updatedSellerOrder;
 }
@@ -1251,36 +1306,7 @@ async function cancelCustomerOrder(user, orderId, body) {
       activeSellerOrderIds.has(item.sellerOrderId)
     );
 
-    const quantitiesByVariant = new Map();
-
-    for (const item of activeOrderItems) {
-      // Skip items whose variant was permanently deleted by admin.
-      if (!item.variantId) continue;
-
-      const currentQuantity =
-        quantitiesByVariant.get(item.variantId) || 0;
-
-      quantitiesByVariant.set(
-        item.variantId,
-        currentQuantity + item.quantity
-      );
-    }
-
-    for (const [variantId, quantity] of quantitiesByVariant) {
-      const released = await tx.$executeRaw`
-        UPDATE "inventory"
-        SET "quantityReserved" = "quantityReserved" - ${quantity},
-            "updatedAt" = NOW()
-        WHERE "variantId" = ${variantId}
-          AND "quantityReserved" >= ${quantity}
-      `;
-
-      if (released !== 1) {
-        throw ApiError.conflict(
-          "Unable to release reserved stock. Please contact support."
-        );
-      }
-    }
+    await releaseReservedStock(tx, activeOrderItems);
 
     await tx.orderStatusHistory.create({
       data: {
@@ -1322,7 +1348,7 @@ async function cancelCustomerOrder(user, orderId, body) {
     });
 
     return updatedOrder;
-  });
+  }, STATUS_TRANSACTION_OPTIONS);
 
   // Send cancellation notifications after the DB transaction succeeds.
   await notifyOrderCancelled(cancelledOrder);

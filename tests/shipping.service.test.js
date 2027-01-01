@@ -2,6 +2,10 @@
 jest.mock("../src/config/db", () => ({
   prisma: {
     $transaction: jest.fn(),
+    $executeRaw: jest.fn(),
+    orderItem: {
+      findMany: jest.fn(),
+    },
     sellerProfile: {
       findUnique: jest.fn(),
     },
@@ -59,6 +63,10 @@ beforeEach(() => {
   );
 
   prisma.sellerProfile.findUnique.mockResolvedValue(seller);
+  prisma.orderItem.findMany.mockResolvedValue([
+    { variantId: "variant_1", quantity: 2 },
+  ]);
+  prisma.$executeRaw.mockResolvedValue(1);
 });
 
 describe("shipping service", () => {
@@ -327,6 +335,7 @@ describe("shipping service", () => {
       expect(prisma.sellerOrder.updateMany).toHaveBeenCalled();
       expect(prisma.order.updateMany).toHaveBeenCalled();
       expect(prisma.orderStatusHistory.create).toHaveBeenCalled();
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
 
       expect(createManyNotifications).toHaveBeenCalledWith(
         expect.arrayContaining([
@@ -336,6 +345,84 @@ describe("shipping service", () => {
           }),
         ])
       );
+    });
+
+    it.each([
+      ["PACKED", "SHIPPED", "SHIPPED"],
+      ["OUT_FOR_DELIVERY", "DELIVERED", "DELIVERED"],
+    ])(
+      "moves a stuck shipment from %s to %s when the order is already %s",
+      async (from, to, orderStatus) => {
+        prisma.shipment.findFirst.mockResolvedValue({
+          id: "shipment_1",
+          status: from,
+          sellerOrder: {
+            id: "seller_order_1",
+            sellerId: "seller_1",
+            orderId: "order_1",
+            status: orderStatus,
+            order: { userId: "customer_1", orderNumber: "ORD001" },
+          },
+        });
+        prisma.shipment.updateMany.mockResolvedValue({ count: 1 });
+        prisma.shipment.findUnique.mockResolvedValue({ status: to });
+
+        await expect(
+          shippingService.updateShipmentStatus(user, "shipment_1", {
+            status: to,
+          })
+        ).resolves.toEqual({ status: to });
+
+        // The order already took this step, so neither it nor stock moves again
+        expect(prisma.sellerOrder.updateMany).not.toHaveBeenCalled();
+        expect(prisma.$executeRaw).not.toHaveBeenCalled();
+        expect(createManyNotifications).not.toHaveBeenCalled();
+      }
+    );
+
+    it("ships a packed shipment while the order is still CONFIRMED", async () => {
+      prisma.shipment.findFirst.mockResolvedValue({
+        id: "shipment_1",
+        status: "PACKED",
+        sellerOrder: {
+          id: "seller_order_1",
+          sellerId: "seller_1",
+          orderId: "order_1",
+          status: "CONFIRMED",
+          order: { userId: "customer_1", orderNumber: "ORD001" },
+        },
+      });
+      prisma.shipment.updateMany.mockResolvedValue({ count: 1 });
+      prisma.sellerOrder.updateMany.mockResolvedValue({ count: 1 });
+      prisma.order.findUnique.mockResolvedValue({ status: "CONFIRMED" });
+      prisma.sellerOrder.findMany.mockResolvedValue([{ status: "SHIPPED" }]);
+      prisma.order.updateMany.mockResolvedValue({ count: 1 });
+
+      await shippingService.updateShipmentStatus(user, "shipment_1", {
+        status: "SHIPPED",
+      });
+
+      expect(prisma.sellerOrder.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: "SHIPPED" } })
+      );
+      // Units stay reserved until delivery
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it("rejects updates to the shipment of a cancelled order", async () => {
+      prisma.shipment.findFirst.mockResolvedValue({
+        id: "shipment_1",
+        status: "READY_TO_SHIP",
+        sellerOrder: { id: "seller_order_1", status: "CANCELLED" },
+      });
+
+      await expect(
+        shippingService.updateShipmentStatus(user, "shipment_1", {
+          status: "PACKED",
+        })
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      expect(prisma.shipment.updateMany).not.toHaveBeenCalled();
     });
 
     it("rejects concurrent shipment status updates", async () => {
