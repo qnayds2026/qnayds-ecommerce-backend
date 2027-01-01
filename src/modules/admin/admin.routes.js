@@ -180,7 +180,8 @@ router.get(
 
 // Admin reject / delete order
 const orderActions = require("../orders/order-actions");
-const { idParam, rejectOrderBody } = require("../orders/order-actions.validation");
+const { adminBulkDelete } = require("../orders/order-permanent-delete");
+const { idParam, rejectOrderBody, bulkDeleteBody } = require("../orders/order-actions.validation");
 
 router.post(
   "/orders/:orderId/reject",
@@ -188,6 +189,15 @@ router.post(
   authorize("ADMIN"),
   validate({ params: idParam, body: rejectOrderBody }),
   orderActions.adminReject
+);
+
+// Permanent, unlike DELETE /orders/:orderId which only hides the order
+router.post(
+  "/orders/bulk-delete",
+  authenticate,
+  authorize("ADMIN"),
+  validate({ body: bulkDeleteBody }),
+  adminBulkDelete
 );
 
 router.delete(
