@@ -93,7 +93,13 @@ function updateSheet_(qcartRows) {
         saved.setProperty('row:' + order.id, String(entered.serial));
         return;
       }
-      table.lastRow += 1;
+      // The shop.qnayds.in system and the team add rows to this tab too.
+      var next = table.lastRow + 1;
+      if (next <= table.tab.getMaxRows() &&
+          String(table.tab.getRange(next, table.column.customer + 1).getValue()).trim() !== '') {
+        throw new Error('Row ' + next + ' was just filled by someone else. Trying again on the next run.');
+      }
+      table.lastRow = next;
       table.lastSerial += 1;
       // Saved before writing: if the run stops half way, a missing row is better than a parcel sent twice.
       saved.setProperty('row:' + order.id, String(table.lastSerial));

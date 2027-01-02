@@ -165,6 +165,19 @@ describe("Apps Script", () => {
     expect(env.sheet[2][STATUS]).toBe("ON THE WAY");
   });
 
+  test("never writes over a row that another system filled during the run", () => {
+    const other = [2, "HOOK", 1, "", "", "", 199, "Shop order", "B", 9222222222, "", "", "", "", "", ""];
+    const env = start([qcart()], [HEADER, typed]);
+    env.beforeWrite = () => {
+      env.beforeWrite = null;
+      env.sheet.push([...other]);
+    };
+    expect(() => env.run("sync")).toThrow("just filled");
+    expect(env.sheet[2]).toEqual(other);
+    env.run("sync");
+    expect(env.sheet.map((r) => r[7])).toEqual(["CUSTOMER NAME", "Typed", "Shop order", "1+1"]);
+  });
+
   test("the same customer ordering the same product again gets a second row", () => {
     const env = start([qcart(), qcart({ id: "item-2" })], [HEADER, typed, HOURLY]);
     env.run("sync");

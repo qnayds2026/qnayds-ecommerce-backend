@@ -12,6 +12,7 @@ function loadScript({ sheet, orders, secret, fetch }) {
   const range = (row, column) => {
     const cell = {
       getDataValidation: () => null,
+      getValue: () => (env.beforeWrite?.(), env.sheet[row - 1]?.[column - 1] ?? ""),
       setNumberFormat: () => cell,
       setValue: (value) => {
         if (typeof value === "string" && value.startsWith("=")) throw new Error("wrote a formula");
