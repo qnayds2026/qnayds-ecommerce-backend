@@ -33,6 +33,7 @@ const paymentRoutes = require("./src/modules/payments/payments.routes");
 const notificationRoutes = require("./src/modules/notifications/notifications.routes");
 const shippingRoutes = require("./src/modules/shipping/shipping.routes");
 const reviewRoutes = require("./src/modules/reviews/reviews.routes");
+const orderSheetRoutes = require("./src/modules/order-sheet/order-sheet.routes");
 
 const {
   startReturnEscalationJob,
@@ -81,6 +82,7 @@ app.get("/", (req, res) => {
 
 // API routes
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/order-sheet", orderSheetRoutes);
 app.use("/api/v1/users", usersRoutes);
 app.use("/api/v1/checkout", checkoutRoutes);
 app.use("/api/v1/returns", returnsRoutes);
