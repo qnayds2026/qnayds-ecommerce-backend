@@ -257,4 +257,77 @@ describe("Apps Script", () => {
     env.run("sync");
     expect(env.sheet[2][STATUS]).toBe("");
   });
+
+  describe("push from QCart", () => {
+    const PUSH = "p".repeat(32);
+    const load = (orders, pushSecret = PUSH) => loadScript({ sheet: [HEADER, typed], orders, secret: SECRET, pushSecret });
+    const body = (secret) => ({ postData: { contents: JSON.stringify({ secret }) } });
+    const push = (env) => env.run("doPost", body(PUSH));
+
+    test("adds the confirmed order straight away, once", () => {
+      const env = load([qcart()]);
+      expect(push(env)).toEqual({ ok: true });
+      push(env);
+      env.run("sync");
+      expect(env.sheet.map((r) => r[7])).toEqual(["CUSTOMER NAME", "Typed", "1+1"]);
+    });
+
+    test.each([
+      ["a wrong secret", body("x".repeat(32)), PUSH],
+      ["no secret", body(undefined), PUSH],
+      ["no body", {}, PUSH],
+      ["a body that is not JSON", { postData: { contents: "secret" } }, PUSH],
+      ["no secret set in the script", body(""), ""],
+      ["a short secret set in the script", body("short"), "short"],
+    ])("refuses %s without reading anything", (name, event, pushSecret) => {
+      const env = load([qcart()], pushSecret);
+      env.afterFetch = () => { throw new Error("read QCart"); };
+      expect(env.run("doPost", event)).toEqual({ ok: false, error: "not allowed" });
+      expect(env.sheet).toHaveLength(2);
+    });
+
+    test("never sends a status, and does not shorten the wait for DELIVERED", () => {
+      const env = load([qcart()]);
+      push(env);
+      env.sheet[2][STATUS] = "DELIVERED";
+      push(env);
+      push(env);
+      expect(env.saved.waiting).toBeUndefined();
+      env.run("sync");
+      push(env);
+      expect(env.sent).toEqual([]);
+      env.run("sync");
+      expect(env.sent.map((u) => u.status)).toEqual(["DELIVERED"]);
+    });
+
+    test("a push between a scheduled run's reading and writing adds no second row", () => {
+      const env = load([qcart()]);
+      env.afterFetch = () => {
+        env.afterFetch = null;
+        push(env);
+      };
+      env.run("sync");
+      expect(env.sheet).toHaveLength(3);
+    });
+
+    test("a push that waited for a scheduled run adds no second row, and still adds a newer order", () => {
+      const env = load([qcart()]);
+      env.beforeLock = () => {
+        env.beforeLock = null;
+        env.run("sync");
+        env.orders = [qcart(), qcart({ id: "item-2", phone: "9123456780", customer: "Newer" })];
+      };
+      push(env);
+      expect(env.sheet.map((r) => r[7])).toEqual(["CUSTOMER NAME", "Typed", "1+1", "Newer"]);
+    });
+
+    test("a failure is reported without details, and the next scheduled run adds the order", () => {
+      const env = load([qcart()]);
+      env.afterFetch = () => { throw new Error("QCart answered 500"); };
+      expect(push(env)).toEqual({ ok: false, error: "failed, see the script executions" });
+      env.afterFetch = null;
+      env.run("sync");
+      expect(env.sheet).toHaveLength(3);
+    });
+  });
 });

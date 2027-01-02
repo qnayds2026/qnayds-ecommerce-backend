@@ -1,6 +1,6 @@
 # Order sheet connection
 
-`Code.gs` is a Google Apps Script that keeps the ORDER tab and QCart in step every 15 minutes. It needs no Google Cloud key.
+`Code.gs` is a Google Apps Script that keeps the ORDER tab and QCart in step every 15 minutes. It needs no Google Cloud key. With the optional push below, a confirmed order is in the sheet within seconds.
 
 | DELIVERY STATUS in the sheet | Shipment in QCart |
 | --- | --- |
@@ -29,3 +29,16 @@ Do these after this code is deployed.
 6. Choose `setup`, click Run, and allow access.
 
 `setup` connects the QCart orders that are already in the sheet, by phone number, product and COD value, so they are not added again. To stop the connection, delete the trigger in the script's Triggers page.
+
+## Adding confirmed orders within seconds
+
+When an order is confirmed, the backend calls the script's web app (`doPost`), which reads QCart and updates the rows. It never sends statuses to QCart: that stays with the 15-minute run, because DELIVERED and RETURNED must be seen by two scheduled runs. If a push fails, the next scheduled run adds the order.
+
+Do these after this code is deployed.
+
+1. Replace the script's code with `Code.gs` and save. Don't run `setup` again. The trigger and the connected rows stay as they are.
+2. In Project Settings > Script Properties, add `ORDER_PUSH_SECRET`: a new random text of at least 32 characters, not the same as `ORDER_SHEET_SECRET`.
+3. Choose Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Copy the address that ends in `/exec`.
+4. In Railway, set `ORDER_PUSH_SECRET` (the same value) and `ORDER_SHEET_PUSH_URL` (the address).
+
+The address is public, so the secret is what protects it. After a later change to `Code.gs`, use Deploy > Manage deployments > Edit > New version, which keeps the address. To stop the push, remove `ORDER_SHEET_PUSH_URL` in Railway.

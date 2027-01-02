@@ -1,5 +1,5 @@
 /**
- * Keeps the team's ORDER tab and QCart in step, every 15 minutes:
+ * Keeps the team's ORDER tab and QCart in step, every 15 minutes and when QCart confirms an order:
  *   - each order confirmed in QCart becomes a new row below the last order
  *   - tracking ID, dispatch date and delivery status are filled in from QCart
  *   - a delivery status changed in the sheet is sent to QCart
@@ -69,6 +69,42 @@ function sync() {
     var updates = updateSheet_(qcartRows);
     sendStatuses_(updates);
   });
+}
+
+/**
+ * QCart calls this when an order is confirmed, so the row is there within seconds. It only writes to
+ * the sheet. Statuses are left to sync: DELIVERED and RETURNED need two scheduled runs to be sent.
+ */
+function doPost(e) {
+  if (!isFromQcart_(e)) return answer_({ ok: false, error: 'not allowed' });
+  try {
+    // Inside the lock, so a push that waited for another run still reads the newest orders.
+    withLock_(function () {
+      updateSheet_(callQcart_('get', '/rows'));
+    });
+    return answer_({ ok: true });
+  } catch (error) {
+    console.error('Push failed, the next scheduled run will add the order: ' + error.message);
+    return answer_({ ok: false, error: 'failed, see the script executions' });
+  }
+}
+
+/** The web app is open to anyone, so nothing runs without the secret. */
+function isFromQcart_(e) {
+  var secret = String(PropertiesService.getScriptProperties().getProperty('ORDER_PUSH_SECRET') || '').trim();
+  if (secret.length < 32) {
+    console.warn('Add ORDER_PUSH_SECRET, at least 32 characters, in Project Settings > Script Properties');
+    return false;
+  }
+  try {
+    return JSON.parse(e.postData.contents).secret === secret;
+  } catch (error) {
+    return false;
+  }
+}
+
+function answer_(result) {
+  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /** Writes QCart's news to the sheet, and returns the rows where the sheet is further along. */

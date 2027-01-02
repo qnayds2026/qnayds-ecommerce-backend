@@ -8,6 +8,7 @@ const { getSellerByUser } = require("../../services/ownership.service");
 const { createManyNotifications } = require("../notifications/notifications.service");
 
 const { confirmOrder } = require("../payments/order-confirmation");
+const { pushOrderSheet } = require("../order-sheet/order-sheet.push");
 
 const REJECTABLE = ["PENDING_PAYMENT", "CONFIRMED", "PROCESSING"];
 const DELETABLE = ["CANCELLED", "DELIVERED", "REFUNDED"];
@@ -213,6 +214,7 @@ const adminConfirm = asyncHandler(async (req, res) => {
     }
     await confirmOrder(tx, orderId, { changedBy: req.user.id, note: "Confirmed by admin" });
   });
+  pushOrderSheet();
 
   res.json({ success: true, message: "Order confirmed" });
 });
