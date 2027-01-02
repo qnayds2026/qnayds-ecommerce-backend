@@ -22,7 +22,7 @@
 Do these after this code is deployed.
 
 1. Set the sheet's General access to Viewer or Restricted. Keep only admins as Editors, including the account that will run the script.
-2. Stop anything else that adds orders to the sheet.
+2. Claude's hourly check can keep running as a backup. Each one recognises rows the other added. Stop anything else that adds orders.
 3. In Railway, set `ORDER_SHEET_SECRET` to a random text of at least 32 characters.
 4. At script.google.com, create a new project and replace its code with `Code.gs`.
 5. In Project Settings > Script Properties, add `QCART_API_URL` (the backend address, without `/api/v1`) and `ORDER_SHEET_SECRET` (the same value).

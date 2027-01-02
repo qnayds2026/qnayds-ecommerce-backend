@@ -43,10 +43,7 @@ function setup() {
     var linked = 0;
     qcartRows.forEach(function (order) {
       if (saved.getProperty('row:' + order.id)) return;
-      var matches = table.rows.filter(function (row) {
-        return samePhone_(row.phone, order.phone) && upper_(row.product) === order.product &&
-          Number(row.cod) === order.cod;
-      });
+      var matches = unlinkedRows_(table, saved.getProperties(), order);
       if (matches.length > 1) {
         throw new Error('Rows ' + matches.map(function (m) { return m.number; }).join(' and ') +
           ' both look like the same QCart order. Correct the sheet, then run setup again.');
@@ -86,6 +83,16 @@ function updateSheet_(qcartRows) {
 
     if (!serial) {
       if (!order.canAdd) return;
+      // The hourly check or the team may have entered this order already. A row that has been sent
+      // further than QCart knows is an older order of the same customer.
+      var entered = unlinkedRows_(table, links, order).filter(function (r) {
+        return RANK[upper_(r.status)] === RANK[order.status];
+      })[0];
+      if (entered) {
+        links['row:' + order.id] = String(entered.serial);
+        saved.setProperty('row:' + order.id, String(entered.serial));
+        return;
+      }
       table.lastRow += 1;
       table.lastSerial += 1;
       // Saved before writing: if the run stops half way, a missing row is better than a parcel sent twice.
@@ -116,6 +123,16 @@ function updateSheet_(qcartRows) {
     }
   });
   return ahead;
+}
+
+/** Rows with this order's phone number, product and COD value that no other QCart order uses. */
+function unlinkedRows_(table, links, order) {
+  var used = Object.keys(links).filter(function (key) { return key.indexOf('row:') === 0; })
+    .map(function (key) { return links[key]; });
+  return table.rows.filter(function (row) {
+    return samePhone_(row.phone, order.phone) && upper_(row.product) === order.product &&
+      Number(row.cod) === order.cod && String(row.serial).trim() !== '' && used.indexOf(String(row.serial)) < 0;
+  });
 }
 
 function sendStatuses_(ahead) {

@@ -152,6 +152,44 @@ describe("Apps Script", () => {
     expect(env.triggers).toEqual(["sync"]);
   });
 
+  const HOURLY = [2, "HOOK", 2, "", 200, 100, 300, "Name", "A", 9876543210, "", "", "", "", "", ""];
+
+  test("does not add an order that the hourly check already entered, and still updates it", () => {
+    const env = start([qcart()], [HEADER, typed, HOURLY]);
+    env.run("sync");
+    expect(env.sheet).toHaveLength(3);
+    env.orders = [qcart({ tracking: "CL1IN", status: "ON THE WAY" })];
+    env.run("sync");
+    expect(env.sheet).toHaveLength(3);
+    expect(env.sheet[2][10]).toBe("CL1IN");
+    expect(env.sheet[2][STATUS]).toBe("ON THE WAY");
+  });
+
+  test("the same customer ordering the same product again gets a second row", () => {
+    const env = start([qcart(), qcart({ id: "item-2" })], [HEADER, typed, HOURLY]);
+    env.run("sync");
+    env.run("sync");
+    expect(env.sheet.map((r) => r[0])).toEqual(["SL.NO", 1, 2, 3]);
+  });
+
+  test("an older, already dispatched order of the same customer does not hide a new one", () => {
+    const sent = [...HOURLY];
+    sent[STATUS] = "DELIVERED";
+    const env = start([qcart()], [HEADER, typed, sent]);
+    env.run("sync");
+    expect(env.sheet).toHaveLength(4);
+    expect(env.sheet[2][STATUS]).toBe("DELIVERED");
+    expect(env.sent).toEqual([]);
+  });
+
+  test("keeps the headings and the expense list, and leaves unknown values blank", () => {
+    const env = start([qcart()]);
+    env.run("sync");
+    expect(env.sheet[0]).toEqual(HEADER);
+    expect(env.sheet.slice(2).map((r) => r[15])).toEqual(["500", "500"]);
+    expect(env.sheet[2][3]).toBe("");
+  });
+
   test("sends a status changed in the sheet, but not rows the team typed", () => {
     const env = start([qcart()]);
     env.run("sync");
