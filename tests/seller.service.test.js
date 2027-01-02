@@ -239,6 +239,8 @@ describe("Seller Service - updateSellerStatus", () => {
       expect.objectContaining({
         where: { id: "seller-1" },
         select: expect.objectContaining({
+          // Printed as the sender's phone on admin parcel labels
+          contactPhone: true,
           statusHistory: expect.any(Object),
         }),
       })
