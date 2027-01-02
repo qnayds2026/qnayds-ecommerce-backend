@@ -190,6 +190,7 @@ async function getSellerProfileById(id) {
     select: {
       id: true,
       shopName: true,
+      contactPhone: true,
       description: true,
       status: true,
       gstNumber: true,
