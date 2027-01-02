@@ -4,6 +4,7 @@ const {
   createManyNotifications,
 } = require("../notifications/notifications.service");
 const { handlers } = require("./razorpay.events");
+const { pushOrderSheet } = require("../order-sheet/order-sheet.push");
 
 /**
  * Idempotent webhook processing.
@@ -59,6 +60,8 @@ async function processEvent({ eventId, event }) {
 
     throw err;
   }
+
+  if (notifications.some((n) => n.type === "ORDER_CONFIRMED")) pushOrderSheet();
 
   // Best-effort notification creation after the transaction commits.
   if (notifications.length > 0) {

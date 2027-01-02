@@ -5,9 +5,9 @@ const vm = require("vm");
 
 const CODE = fs.readFileSync(path.join(__dirname, "../../docs/order-sheet/Code.gs"), "utf8");
 
-function loadScript({ sheet, orders, secret, fetch }) {
+function loadScript({ sheet, orders, secret, fetch, pushSecret = "" }) {
   const env = { sheet: sheet.map((r) => [...r]), orders, sharing: "restricted", sent: [], triggers: [] };
-  const store = { QCART_API_URL: "https://api.test/", ORDER_SHEET_SECRET: secret };
+  const store = { QCART_API_URL: "https://api.test/", ORDER_SHEET_SECRET: secret, ORDER_PUSH_SECRET: pushSecret };
 
   const range = (row, column) => {
     const cell = {
@@ -43,7 +43,11 @@ function loadScript({ sheet, orders, secret, fetch }) {
         setProperty: (k, v) => (store[k] = v),
       }),
     },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => (env.beforeLock?.(), true), releaseLock: () => {} }) },
+    ContentService: {
+      MimeType: { JSON: "json" },
+      createTextOutput: (text) => ({ setMimeType: () => JSON.parse(text) }),
+    },
     DriveApp: {
       Access: { ANYONE: "ANYONE", ANYONE_WITH_LINK: "LINK" },
       Permission: { EDIT: "EDIT" },
@@ -61,6 +65,7 @@ function loadScript({ sheet, orders, secret, fetch }) {
       fetch: (url, options) => {
         if (fetch) return fetch(url, options);
         let data = env.orders;
+        env.afterFetch?.();
         if (options.method === "post") {
           const { updates } = JSON.parse(options.payload);
           env.sent.push(...updates);
@@ -72,7 +77,8 @@ function loadScript({ sheet, orders, secret, fetch }) {
   };
   vm.createContext(context);
   vm.runInContext(CODE, context);
-  env.run = (name) => context[name]();
+  env.run = (name, event) => context[name](event);
+  env.saved = store;
   return env;
 }
 

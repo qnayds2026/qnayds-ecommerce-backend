@@ -10,6 +10,7 @@ const {
   releaseReservedStock,
   STATUS_TRANSACTION_OPTIONS,
 } = require("./stock.service");
+const { pushOrderSheet } = require("../modules/order-sheet/order-sheet.push");
 const { priceReselling } = require("../modules/checkout/checkout.pricing");
 const {
   createManyNotifications,
@@ -522,6 +523,8 @@ async function updateSellerOrderStatus(user, orderId, body) {
       },
     });
   }, STATUS_TRANSACTION_OPTIONS);
+
+  if (body.status === "CONFIRMED") pushOrderSheet();
 
   return updatedSellerOrder;
 }
